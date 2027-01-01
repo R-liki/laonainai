@@ -71,7 +71,9 @@ class BandNode(Node):
         self.pub.publish(String(data=json.dumps(sample.to_ingest_json())))
         self.count += 1
         if self.count % 60 == 1:  # 每分钟打一行, 避免刷屏
-            self.get_logger().info(f"发布 #{self.count}: {sample.link_state} hr={sample.hr} spo2={sample.spo2} 电量={sample.battery} 佩戴={sample.wearing}")
+            # 原始读数只在 debug 级别(ROS 日志没有保留期限策略; 默认级别只报在线状态)
+            self.get_logger().info(f"发布 #{self.count}: {sample.link_state}")
+            self.get_logger().debug(f"读数 hr={sample.hr} spo2={sample.spo2} 电量={sample.battery} 佩戴={sample.wearing}")
 
     def _on_band_command(self, msg: String) -> None:
         """/home/sim/band_command: 消息体是剧本名(与后端 sim/band 模式同名); 非法剧本只告警, 不影响发布。"""

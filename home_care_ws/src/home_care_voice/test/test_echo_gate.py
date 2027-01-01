@@ -83,8 +83,9 @@ def test_new_say_replaces_previous_state():
 def test_echo_window_grows_with_say_length():
     # 8 s 起、每字加 250 ms、上限 20 s: 长句还没播完时截到的仍是回声
     assert echo_window_ms("") == 8_000
+    assert echo_window_ms("字" * 80) == 28_000  # LLM 回复上限 80 字
     assert echo_window_ms("字" * 11) == 10_750
-    assert echo_window_ms("字" * 200) == 20_000
+    assert echo_window_ms("字" * 200) == 30_000
 
 
 def test_echo_identical_text_within_window():

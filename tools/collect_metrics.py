@@ -454,7 +454,7 @@ def write_out(path: Path, text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = Parser(prog="collect_metrics.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, epilog="退出码: 0 全部取到 · 1 --strict 时任一接口未取到 · 2 连不上服务 · 3 输出文件写不了 · 64 参数错误")
+    ap = Parser(prog="collect_metrics.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, epilog="退出码: 0 至少取到一个接口(全部取到或部分取到) · 1 --strict 时任一接口未取到, 或一个接口都没取到 · 2 连不上服务 · 3 输出文件写不了 · 64 参数错误")
     ap.add_argument("--url", "--base", dest="url", default=os.environ.get("HOME_CARE_URL") or DEFAULT_URL, help="后端地址; 默认取环境变量 HOME_CARE_URL, 未设置则 http://127.0.0.1:3000")
     ap.add_argument("--out", default=None, help="markdown 输出文件; 默认 docs/evidence/metrics_<label>.txt(相对仓库根); - = 只打到标准输出")
     ap.add_argument("--label", default=DEFAULT_LABEL, help="文件名后缀与表头标签(默认 cloud = 云端沙箱测得; 本机虚拟机可用 vm)")
@@ -516,7 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     for r in results:
         if not r.ok:
             print(f"  GET /api/{r.path}: {r.text()}", file=sys.stderr)
-    return 1 if args.strict and len(got) < len(results) else 0
+    # 一个接口都没取到(多半是令牌不对或服务不匹配): 不算成功; 部分 --strict 才算失败
+    return 1 if (args.strict and len(got) < len(results)) or not got else 0
 
 
 if __name__ == "__main__":

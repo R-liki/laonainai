@@ -65,7 +65,7 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 ```
 
 - **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦 / 不用了谢谢)再判"需要"(需要 / 通知家里人 / 我不行了 / 撑不住了);两位老人同时询问时语音回答判为 `ambiguous`, 只能按编号在屏幕 / 页面回答。
-- **回声防线**(三层):① 播报文案里不含指令词 —— `tests/speech_scan.test.ts` 静态审计源码里所有会播报的文案(含 `!ok` 时经 `withIntent` 播出的提示):整句(不足 6 字)与任意 2–5 字片段都不得命中任何意图;② 运行期闸门 —— `Engine.say` 对含指令片段的文案拒绝播报,只记 `say_blocked`(fuzz 测试断言正常运行不触发);③ `isEcho`:≥6 字且是 8 s 内(窗口按字数加长:8 s + 250 ms/字,上限 20 s)播报原文子串的输入按回声丢弃(`voice_echo_ignored`)。LLM 开启时回声检查先于 LLM 调用。
+- **回声防线**(三层):① 播报文案里不含指令词 —— `tests/speech_scan.test.ts` 静态审计源码里所有会播报的文案(含 `!ok` 时经 `withIntent` 播出的提示):整句(不足 6 字)与任意 2–5 字片段都不得命中任何意图;② 运行期闸门 —— `Engine.say` 对含指令片段的文案拒绝播报,只记 `say_blocked`(fuzz 测试断言正常运行不触发);③ `isEcho`:≥6 字且是 8 s 内(窗口按字数加长:8 s + 250 ms/字,上限 30 s)播报原文子串的输入按回声丢弃(`voice_echo_ignored`)。LLM 开启时回声检查先于 LLM 调用。
 - **呼叫记录**:表 `emergency_calls`(迁移 `0001_emergency_calls.sql`),状态 `triggered / cancelled / handled`;真实电话线路走 `EmergencyCallProvider` 接口,当前为模拟实现。页面上的"拨打 120"是 `tel:120` 链接,由手机浏览器发起。
 - **参数**(`PATCH /api/config`):`ackTimeoutS` 15 · `helpCountdownS` 10 · `helpReaskAfterDeclineS` 120 · `helpMaxReasks` 2 · `call120OnSilence` true。
 

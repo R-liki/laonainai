@@ -152,7 +152,7 @@ idle ──on_wake──▶ listening ──(端点 / 最长 8 s / 达到最大�
 | 半双工 | `on_say_start` → `is_muted` 为 True；`on_say_end` 后 `tail_mute_ms`(默认 300 ms)内仍为 True |
 | 看门狗 | `max_speak_ms = min(60000, 3000 + 350 × 字数)`；TTS 没有回报结束就自动解除静音。**不会因为 TTS 崩溃 / 播放器卡死而永久静音**(触发次数记在 `state.watchdog_fired`) |
 | 迟到的结束回报 | 看门狗解除后 TTS 才报告"播完"，仍然开始一段尾静音(声音确实刚结束) |
-| 文本回声 | 与后端 `src/server/core/voice.ts` 的 `isEcho` / `normalize` 同一规则：规范化(去空白和标点)后长度 ≥ 6、仍在那句播报的回声窗口内(8 s 起、每字加 250 ms、上限 20 s，长句播完之前都算)、且是最近播报文本(规范化后)的子串 → 丢弃；保留最近 5 句 |
+| 文本回声 | 与后端 `src/server/core/voice.ts` 的 `isEcho` / `normalize` 同一规则：规范化(去空白和标点)后长度 ≥ 6、仍在那句播报的回声窗口内(8 s 起、每字加 250 ms、上限 30 s，长句播完之前都算)、且是最近播报文本(规范化后)的子串 → 丢弃；保留最近 5 句 |
 
 节点里 KWS 和 ASR 一起静音：播报期间麦克风音频既不进 ASR 也不喂唤醒词，否则机器人会把自己的话当唤醒词。
 
@@ -222,7 +222,7 @@ TTS 引擎不可用 → 假 TTS(链路照通，只是不发声)
 
 ## 8. 本机已验证
 
-- `python3 -m pytest -q home_care_ws/src/home_care_voice/test`：62 个纯逻辑单测全绿(不需要 ROS / sherpa，不 sleep)。
+- `python3 -m pytest -q home_care_ws/src/home_care_voice/test`：63 个纯逻辑单测全绿(不需要 ROS / sherpa，不 sleep)。
 - `python3 -m compileall -q home_care_ws/src/home_care_voice` 无语法错误；全部 `.py` 通过 Python 3.10 语法检查。
 - `bash -n scripts/install_models.sh` 通过；`--list`、未知资产、`--max-mb` 非整数、paraformer 超预算(真实 HEAD 请求)四条路径按预期退出。
 - 两个无 ROS 脚本在没模型时正确打印"待测"。

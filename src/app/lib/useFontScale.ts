@@ -1,7 +1,7 @@
 "use client";
 // 适老化大字(M6): 整页按根字号缩放(Tailwind 的尺寸都是 rem, 调 <html> 的 font-size 即整体放大)。
 // 比例存 localStorage, 1.0–1.6, 步进 0.1; 默认 1.0。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const KEY = "home_care_font_scale";
 const MIN = 1;
@@ -37,7 +37,15 @@ export function useFontScale(): [number, (s: number) => void] {
     const t = setTimeout(() => setScale(readFontScale()), 0);
     return () => clearTimeout(t);
   }, []);
-  useEffect(() => applyFontScale(scale), [scale]);
+  // 首轮挂载时 state 还是初始值 MIN: localStorage 里存着更大的字号时不要先把页面缩到最小再放大(客户端切页时会闪一下小字)
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      if (scale === MIN && readFontScale() !== MIN) return;
+    }
+    applyFontScale(scale);
+  }, [scale]);
   const update = useCallback((s: number) => {
     const next = clampScale(s);
     setScale(next);

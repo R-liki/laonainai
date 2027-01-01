@@ -275,6 +275,31 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     }
   });
 
+  it("密钥文件是 0 字节且放了很久(上次启动在创建与写入之间被杀): 自动删掉重建, 之后照常加解密(审查 R1 A2)", async () => {
+    await writeFile(keyFile, "");
+    const old = new Date(Date.now() - 2 * 3600_000);
+    await utimes(keyFile, old, old);
+    await quietWarn();
+    const before = await rows();
+    expect(identity.identityKeySource()).toBe("file");
+    await identity.identityMap(); // 触发解析密钥
+    expect((await stat(keyFile)).size).toBe(32);
+    expect(await mode(keyFile)).toBe("600");
+    // 库里的行是用旧密钥加密的, 新密钥解不开 → 只显示编号(不 500); 管理员重新填写即恢复
+    const shown = await call("GET", "state?show_names=1");
+    expect(shown.status).toBe(200);
+    expect(names(shown.body)).toEqual({ A01: null, A02: null });
+    expect(before.length).toBeGreaterThan(0); // 不改库
+    const put = await call("PUT", "identity/A01", { elder_id: "A01", display_name: "重建后的称呼" });
+    expect(put.status).toBe(200);
+    expect(names((await call("GET", "state?show_names=1")).body).A01).toBe("重建后的称呼");
+    // 收尾: 后面的用例按仓库默认称呼断言 —— 改回 A01, 删掉解不开的 A02 让 reset 补种
+    expect((await call("PUT", "identity/A01", { elder_id: "A01", display_name: "王奶奶" })).status).toBe(200);
+    expect((await call("DELETE", "identity/A02")).status).toBe(200);
+    expect((await call("POST", "reset", {})).body.ok).toBe(true);
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "李爷爷" });
+  });
+
   it("读到刚建的半截密钥文件(别的进程正在写)会短暂重试, 写完即可用", async () => {
     const half = join(dir, "half.key");
     await writeFile(half, randomBytes(5));

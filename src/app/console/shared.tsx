@@ -121,7 +121,8 @@ export function toIso(v: unknown): string | null {
 }
 export const when = (v: unknown): string => fmtDateTime(toIso(v));
 export const clock = (v: unknown): string => fmtTime(toIso(v));
-export const isDeniedCode = (code: string | undefined): boolean => code === "unauthorized" || code === "forbidden";
+// 401 / 403 既看业务 code, 也看 HTTP 状态(非 JSON 的 401 没有 code)
+export const isDeniedCode = (code: string | undefined, status?: number): boolean => code === "unauthorized" || code === "forbidden" || status === 401 || status === 403;
 /** n 为 null / undefined 时给 "-" */
 export const num = (v: number | null | undefined, digits = 0): string => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "-");
 
@@ -131,7 +132,7 @@ export function slot<T>(resp: Json | undefined, error: LiveError | null, path: s
   if (resp && resp.ok) return { item: resp as T, note: null };
   if (error && error.path === path) {
     const reason = error.message ?? "没有收到有效回复";
-    return { item: null, note: { kind: isDeniedCode(error.code) ? "blocked" : "error", text: reason } };
+    return { item: null, note: { kind: isDeniedCode(error.code, error.status) ? "blocked" : "error", text: reason } };
   }
   return { item: null, note: { kind: "loading", text: "正在加载…" } };
 }

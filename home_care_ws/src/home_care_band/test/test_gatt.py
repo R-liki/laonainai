@@ -81,6 +81,12 @@ def test_parse_heart_rate_too_short(data):
     assert gatt.parse_heart_rate(data) is None
 
 
+def test_zero_heart_rate_is_no_signal():
+    """设备没拿到信号时常上报 0 而不是 NaN: 当成有效值会触发假的"心率过慢"告警。"""
+    assert gatt.parse_heart_rate(b"\x04\x00") == (None, False)
+    assert gatt.parse_heart_rate(b"\x00\x00\x00") == (None, None)  # uint16 也是 0
+
+
 # ---- 0x2A5E Pulse Oximetry Measurement(连续测量) ----
 @pytest.mark.parametrize("data, expected", [
     (b"\x00\x62\x00\x48\x00", (98, 72)),  # flags + SpO2(2 字节 SFLOAT) + 脉率(2 字节 SFLOAT) = 最小 5 字节
@@ -108,6 +114,11 @@ def test_parse_pulse_oximetry(data, expected):
 @pytest.mark.parametrize("data", [b"", b"\x00", b"\x00\x62", b"\x00\x62\x00\x48", b"\x04\x62\x00\x48"])  # 不足 5 字节
 def test_parse_pulse_oximetry_too_short(data):
     assert gatt.parse_pulse_oximetry(data) is None
+
+
+def test_zero_plx_values_are_no_signal():
+    assert gatt.parse_pulse_oximetry(b"\x00\x00\x00\x00\x00") == (None, None)
+    assert gatt.parse_pulse_oximetry(b"\x00\x62\x00\x00\x00") == (98, None)  # 血氧正常、脉率 0
 
 
 # ---- 0x2A19 Battery Level ----

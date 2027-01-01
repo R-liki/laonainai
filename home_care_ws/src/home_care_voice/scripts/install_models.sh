@@ -46,7 +46,7 @@ lookup() {   # $1 资产名 → 一行清单; 不在清单里返回 1
 }
 
 content_length_mb() {   # $1 url → Content-Length(MB, 取最后一个响应头); 拿不到输出空串
-  curl -sIL --max-time 30 "$1" 2>/dev/null | tr -d '\r' \
+  curl -fsIL --max-time 30 "$1" 2>/dev/null | tr -d '\r' \
     | awk 'tolower($1) == "content-length:" {v = $2} END {if (v == "") print ""; else printf "%d\n", v / '"$MB"'}'
 }
 

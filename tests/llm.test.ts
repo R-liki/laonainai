@@ -49,7 +49,7 @@ describe("播报安全(speech_safety)", () => {
 
   it("逐句清洗: 丢掉不安全的句子, 去掉 markdown, 单句不安全时按逗号拆分保留安全部分", () => {
     const out = sanitizeForSpeech("**今天**天气不错, 您可以到窗边坐一会儿。需要的话告诉我。记得多喝水。")!;
-    expect(out).toBe("今天天气不错, 您可以到窗边坐一会儿。记得多喝水。");
+    expect(out).toBe("今天天气不错，记得多喝水。"); // "您可以到窗边坐一会儿"里的"可以"会被截成肯定回答, 整个分句不播
     expect(sanitizeForSpeech("我帮您拿遥控器")).toBeNull();
     expect(sanitizeForSpeech("您说慢一点。我帮您拿遥控器。")).toBe("您说慢一点。");
     expect(sanitizeForSpeech("我不太会讲, 需要的话再试试。")).toBe("我不太会讲。");
@@ -154,6 +154,29 @@ describe("陪伴对话护栏", () => {
     expect(applyChatGuardrails("我有点晕", analysis({ reply: "先坐下歇一会儿。" })).replyBy).toBe("llm"); // 关心建议不算诊断
   });
 
+  it("模型单方标记不发起动作: is_symptom / needs_human_help 必须有原话关键词佐证(审查 R2 P1-1)", () => {
+    const flags = { symptom: false, humanHelp: false, dosage: false, diagnosis: false };
+    // 一句闲聊 + 模型乱标: 不建告警、不呼叫、不升级
+    expect(applyChatGuardrails("今天天气怎么样", { ...analysis({ reply: "我在呢。" }), is_symptom: true, needs_human_help: true })).toMatchObject({ action: "none", call120: false, flags });
+    expect(applyChatGuardrails("给我讲个笑话吧", { ...analysis({ reply: "好嘞。" }), needs_human_help: true })).toMatchObject({ action: "none", flags });
+    // 原话有症状词 + 模型标记 → 才动作; 原话有求助词 → 不靠模型也动作
+    expect(applyChatGuardrails("我胸口发闷", sym)).toMatchObject({ action: "unwell" });
+    expect(applyChatGuardrails("今天天气怎么样", sym)).toMatchObject({ action: "none" }); // 模型说有症状, 原话没有 → 不动作
+    // "找人聊聊天 / 找人修电视"不是求救
+    for (const t of ["我想找个人聊聊天", "我找人修过电视"]) expect(applyChatGuardrails(t, analysis({ reply: "好嘞。", needs_human_help: true })).action, t).toBe("none");
+    expect(applyChatGuardrails("麻烦找个人过来搭把手", analysis({ reply: "我在呢。" }))).toMatchObject({ action: "call_help", call120: false });
+  });
+
+  it("剂量 / 诊断的常见口语形式也要拦(审查 R2 P1-2)", () => {
+    for (const reply of ["一次吃四分之一片就行。", "每次吃三分之一片。", "一次一勺。", "吃一格就行。", "吃一滴就够了。", "饭后吃一勺。"])
+      expect(applyChatGuardrails("我有点晕", analysis({ reply })).reply, reply).toBe(CANNED.dosage);
+    for (const reply of ["看起来像感冒。", "有点像中暑。", "八成是低血糖。", "估计是颈椎病。", "您这是耳石症。", "应该是血糖低。", "怀疑是肠胃炎。"])
+      expect(applyChatGuardrails("我有点晕", analysis({ reply })).reply, reply).toBe(CANNED.diagnosis);
+    // 老人原话提到药: 模型的任何服药建议都不采信
+    expect(applyChatGuardrails("降压药怎么吃", analysis({ reply: "一天三次, 每次一片。" })).reply).toBe(CANNED.dosage);
+    expect(applyChatGuardrails("这个药吃完了吗", analysis({ reply: "还有三天的量。" })).replyBy).toBe("llm"); // 不谈怎么吃 / 吃多少
+  });
+
   it("回复里含指令词 → 清洗; 整句都不可播 → 兜底", () => {
     expect(applyChatGuardrails("讲个笑话", analysis({ reply: "从前有座山。需要的话我再讲一个。" }))).toMatchObject({ reply: "从前有座山。", replyBy: "sanitized" });
     expect(applyChatGuardrails("讲个笑话", analysis({ reply: "我帮您拿遥控器。" }))).toMatchObject({ reply: CANNED.fallback, replyBy: "fallback" });
@@ -234,6 +257,16 @@ describe("引擎侧防御与事件落库", () => {
     expect(e.openTasks("patrol")).toHaveLength(1);
     expect(events(e, "voice_in")[0]).toMatchObject({ text: "去把家里检查一遍", intent: "start_patrol", via: "llm_override", llmConfidence: 0.9, reconcile: "override" });
     expect(events(e, "llm_plan_rejected")).toHaveLength(0);
+  });
+
+  it("聊天回复里含有会被截成指令的片段(如「可以」) → 换兜底文案, 不交给 say() 被拦成静默", () => {
+    const e = make();
+    const out = { reply: "您可以到窗边坐一会儿。", action: "none" as const, call120: false, replyBy: "llm" as const, flags: { symptom: false, humanHelp: false, dosage: false, diagnosis: false }, source: "llm" as const };
+    const r = applyChat(e, "今天天气怎么样", out);
+    expect(r.message).toBe(CANNED.fallback);
+    expect(events(e, "say")[0]).toMatchObject({ text: CANNED.fallback });
+    expect(events(e, "say_blocked")).toHaveLength(0);
+    expect(events(e, "llm_chat")[0]).toMatchObject({ replyBy: "llm", engineReplaced: true }); // 原话不播, 事件里记 engineReplaced
   });
 
   it("伪造的'一致'或带关键意图的改判 → 引擎退回规则并记一笔", () => {

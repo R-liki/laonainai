@@ -10,7 +10,7 @@ import { parseIntent } from "../core/voice";
 import { MockLlmClient, OpenAiCompatClient, type MockScript } from "./client";
 import { llmConfigured, llmPublic, readLlmEnv, type LlmMode, type LlmSettings } from "./config";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms).unref?.());
 /** 出错原因只留一小段, 长随机串(可能像密钥)打码。 */
 const brief = (err: unknown) => String((err as Error)?.message ?? err).replace(/[A-Za-z0-9_-]{24,}/g, "<redacted>").slice(0, 60);
 

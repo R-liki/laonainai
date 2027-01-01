@@ -70,7 +70,7 @@ export default function ConsolePage() {
 
   // 整页无权只看 state 这一条: state 在路径数组第一位, 它失败时 useLive 的 error 就是它的(见 useLive 的 err ??=)
   const stateError: LiveError | null = live.error?.path === STATE_PATH ? live.error : null;
-  const denied = !!stateError && isDeniedCode(stateError.code);
+  const denied = !!stateError && isDeniedCode(stateError.code, stateError.status);
   const state = live.data[STATE_PATH] as StateView | undefined;
   const elders = rows(state?.elders);
   const names: Record<string, string> = Object.fromEntries(elders.flatMap((e) => (typeof e.elderId === "string" && e.elderId && typeof e.name === "string" && e.name ? [[e.elderId, e.name] as [string, string]] : [])));

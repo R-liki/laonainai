@@ -56,6 +56,7 @@ export class MockLlmClient implements LlmClient {
     this.calls.length = 0;
   }
   async complete(req: LlmRequest): Promise<string> {
+    if (this.calls.length >= 100) this.calls.shift(); // 只留最近 100 次, mock 模式长期开着也不无限增长
     this.calls.push(req);
     const s = this.queue.find((x) => !x.kind || x.kind === req.kind);
     if (s && --s.times <= 0) this.queue.splice(this.queue.indexOf(s), 1);

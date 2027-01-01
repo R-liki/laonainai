@@ -41,14 +41,18 @@ export const CANNED = {
 } as const;
 
 const MED_RE = /药|服用|剂量/;
-/** 剂量 / 服用方法: 数字或中文数词 + 药量单位(不必出现"药"字), 或"一天三次"这类频次 */
-const DOSE_RE = /\d+(?:\.\d+)?\s*(?:mg|毫克|片|粒|毫升|ml|滴|单位|iu)|(?:吃|服|服用|喝)\s*(?:\d+|[一二两三四五六七八九十半两]+)\s*(?:片|粒|袋|支|包)|(?:一天|每日|每天|每次|一次)\s*(?:吃|服|服用|喝)?\s*(?:\d+|[一二两三四五六七八九十半两]+)\s*(?:次|片|粒|毫升|ml|滴|袋|支|包)/i;
+/** 剂量 / 服用方法: 数字或中文数词(含「四分之一」) + 药量单位(不必出现"药"字), 或"一天三次"这类频次 */
+const DOSE_RE = /\d+(?:\.\d+)?\s*(?:mg|毫克|片|粒|毫升|ml|滴|单位|iu)|(?:吃|服|服用|喝)\s*(?:一|半|两)?\s*(?:勺|格|滴|喷|贴)|(?:吃|服|服用|喝)\s*(?:\d+|[一二两三四五六七八九十半两]+)\s*(?:片|粒|袋|支|包|勺)|(?:[一二三四五六七八九十半两]+分之[一二三四五六七八九十]+)\s*(?:片|粒|袋|勺|格|滴|喷|贴)|(?:一天|每日|每天|每次|一次)\s*(?:吃|服|服用|喝)?\s*(?:\d+|[一二两三四五六七八九十半两]+)\s*(?:次|片|粒|毫升|ml|滴|袋|支|包|勺)/i;
 /** 剂量数字 + 泛用单位(袋 / 支 / 包 也用于食品), 要在谈药时才算 */
-const MED_GENERIC_DOSE_RE = /\d+(?:\.\d+)?\s*(?:袋|支|包)/;
-const DISEASES = "高血压|低血压|糖尿病|低血糖|高血糖|心脏病|心梗|心肌梗|中风|脑梗|脑出血|哮喘|肺炎|感冒|发烧|心律不齐|心衰|心力衰竭|贫血|中暑|过敏|着凉|受凉";
-const DIAG_RE = new RegExp(`确诊|得了|(?:您|你)?(?:这是|就是|应该是|可能是|很可能是|像是|一定是)[^。！？\\n]{0,6}(?:${DISEASES})`);
-/** 明确要找人来帮忙的说法(规则 intent 已覆盖的部分不会走到这里, 这里兜住规则没认出的改写)。 */
-const HELP_RE = /救命|帮帮我|快来人|叫人来|帮我叫人|找人|找个人|我不行了|撑不住|叫.*(?:医生|救护车)/;
+const MED_GENERIC_DOSE_RE = /\d+(?:\.\d+)?\s*(?:袋|支|包|勺)/;
+/** 回复里在讲「怎么吃 / 吃多少」: 老人原话提到药时, 模型的任何服药建议都不采信 */
+const MED_ADVICE_RE = /吃|服|剂量|毫克|片|粒|勺|滴|喷/;
+const DISEASES = "高血压|低血压|血压高|血压低|糖尿病|低血糖|高血糖|血糖低|血糖高|心脏病|心梗|心肌梗|中风|脑梗|脑供血不足|脑出血|哮喘|肺炎|感冒|流感|发烧|心律不齐|心衰|心力衰竭|贫血|中暑|颈椎病|耳石症|肠胃炎|过敏|着凉|受凉";
+const DIAG_RE = new RegExp(`确诊|得了|(?:(?:您|你)?(?:这是|就是|应该是|可能是|很可能是|像是|一定是)|像|八成是|估计是|怀疑是|多半是|考虑是|符合)[^。！？\\n]{0,8}(?:${DISEASES})`);
+/** 明确要找人来帮忙的说法(规则 intent 已覆盖的部分不会走到这里, 这里兜住规则没认出的改写; 「找人聊聊天 / 找人修电视」不算)。 */
+const HELP_RE = /救命|帮帮我|快来人|快找人|叫人来|帮我叫人|(?:找|叫)(?:个人|人)(?:来|过来|帮忙|搭把手)|我不行了|撑不住|叫.*(?:医生|救护车)/;
+/** 原话里有身体不适的说法: 模型标了 is_symptom 时还要有这些词佐证才会动作 */
+const SYMPTOM_RE = /不舒服|难受|晕|胸闷|胸痛|闷|疼|痛|心慌|乏力|恶心|喘不上|发烧|发冷|没劲|心口/;
 const CALL120_RE = /120|急救|救护车/;
 
 export function parseChatAnalysis(raw: string): ChatAnalysis | null {
@@ -60,17 +64,18 @@ export function parseChatAnalysis(raw: string): ChatAnalysis | null {
 
 /**
  * 护栏(确定性):
- *  1. 剂量 / 服药方法、诊断性结论 -> 换成固定文案(模型自报 + 关键词双重判定);
+ *  1. 剂量 / 服药方法、诊断性结论 -> 换成固定文案(模型自报 + 关键词双重判定; 老人原话提到药时, 模型的任何服药建议都不采信);
  *  2. 回复逐句过播报安全, 改不了就换兜底文案;
  *  3. 症状 -> unwell; 明确要人帮忙 -> call_help(是否含 120 只看原话)。
- * 模型不可用或输出不合法时, action 仍只由原话关键词决定。
+ * 动作只由**原话关键词**决定: 模型的 is_symptom / needs_human_help 标记只有与原话关键词吻合才生效
+ * (模型单方标记不会发起呼叫、不会升级告警; 模型不可用或输出不合法时同样如此)。
  */
 export function applyChatGuardrails(text: string, analysis: ChatAnalysis | null, fallback?: string): ChatOutcome {
   const norm = normalize(text);
-  const symptom = !!analysis?.is_symptom;
-  const humanHelp = !!analysis?.needs_human_help || HELP_RE.test(norm);
+  const symptom = (!!analysis?.is_symptom || MED_ADVICE_RE.test(norm)) && SYMPTOM_RE.test(norm);
+  const humanHelp = HELP_RE.test(norm);
   const replyRaw = analysis?.reply ?? "";
-  const dosage = !!analysis?.mentions_dosage || DOSE_RE.test(replyRaw) || (MED_RE.test(replyRaw) && MED_GENERIC_DOSE_RE.test(replyRaw));
+  const dosage = !!analysis?.mentions_dosage || DOSE_RE.test(replyRaw) || (MED_RE.test(replyRaw) && MED_GENERIC_DOSE_RE.test(replyRaw)) || (MED_RE.test(norm) && MED_ADVICE_RE.test(replyRaw));
   const diagnosis = !!analysis?.gives_diagnosis || DIAG_RE.test(replyRaw);
   let reply: string = CANNED.fallback;
   let replyBy: ChatOutcome["replyBy"] = "fallback";

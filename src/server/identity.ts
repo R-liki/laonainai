@@ -75,17 +75,24 @@ async function readKeyFile(file: string): Promise<Buffer> {
     const key = keyFromFileBytes(buf);
     if (key) return key;
     const ageMs = Date.now() - (await stat(file).catch(() => ({ mtimeMs: 0 }))).mtimeMs;
+    // 0 字节且不是刚建的: 上次启动在"创建"与"写入"之间被杀, 留下了空文件。按"不存在"处理, 让 createKeyFile 删掉重建
+    if (buf.length === 0 && ageMs > KEY_WAIT_MS) throw Object.assign(new Error("empty key file"), { code: "ENOENT" });
     if (ageMs > KEY_WAIT_MS || i >= KEY_RETRIES) throw CORRUPT_KEY(file);
     await sleep(KEY_RETRY_MS);
   }
 }
 
-/** 独占创建: 多个进程同时首次启动时只有一个写入成功, 其余得到 EEXIST 去读现成的。写失败就删掉自己建的空文件。 */
+/** 独占创建: 多个进程同时首次启动时只有一个写入成功, 其余得到 EEXIST 去读现成的。写失败就删掉自己建的空文件。
+ *  已存在的文件若是放了很久的 0 字节文件(上次启动被杀留下的空壳), 删掉重建。 */
 async function createKeyFile(file: string): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const fh = await open(file, "wx", 0o600).catch((err: unknown) => {
-    if (errno(err) === "EEXIST") return null;
-    throw err;
+  const openExclusive = () => open(file, "wx", 0o600);
+  const fh = await openExclusive().catch(async (err: unknown) => {
+    if (errno(err) !== "EEXIST") throw err;
+    const st = await stat(file).catch(() => null);
+    if (!st || st.size !== 0 || Date.now() - st.mtimeMs <= KEY_WAIT_MS) return null; // 别的进程刚抢先创建, 正在写: 去读现成的
+    await unlink(file).catch(() => {});
+    return openExclusive().catch(() => null);
   });
   if (!fh) return; // 别的进程抢先创建了
   try {

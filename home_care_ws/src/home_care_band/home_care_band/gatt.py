@@ -80,8 +80,12 @@ def decode_sfloat(raw: int) -> float | None:
 
 
 def _physical(value: float | None, low: float, high: float) -> float | None:
-    """把超出物理可能范围的读数(SpO2 > 100%、负的脉率等)按无数值处理。"""
-    return None if value is None or not low <= value <= high else value
+    """把超出物理可能范围的读数(SpO2 > 100%、负的脉率等)按无数值处理。
+
+    0 也按无数值处理: 不少设备在没贴好皮肤 / 没拿到信号时上报 0, 而不是 NaN。活人的心率与血氧不会是 0,
+    当成有效值会在后端触发假的"心率过慢 / 血氧过低"告警。
+    """
+    return None if value is None or value == 0 or not low <= value <= high else value
 
 
 def parse_heart_rate(data: bytes) -> HrMeasurement | None:
@@ -100,7 +104,7 @@ def parse_heart_rate(data: bytes) -> HrMeasurement | None:
         return None
     hr = int.from_bytes(data[1:1 + width], "little")
     contact = (flags >> 1) & 0b11
-    return HrMeasurement(hr, None if contact < 0b10 else contact == 0b11)
+    return HrMeasurement(None if hr == 0 else hr, None if contact < 0b10 else contact == 0b11)  # 心率 0 = 没拿到信号
 
 
 def parse_pulse_oximetry(data: bytes) -> PlxMeasurement | None:

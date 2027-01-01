@@ -207,7 +207,7 @@ const roleOfRoute = (method: string, path: string) => {
 describe("接口最低角色表", () => {
   const PUBLIC: MethodPath[] = [["GET", "privacy"], ["GET", "whoami"]];
   const CAREGIVER: MethodPath[] = [["GET", "vitals"], ["GET", "events"], ["GET", "export/notifications.jsonl"], ["GET", "export/patrol.jsonl"], ["PUT", "med/schedules"]];
-  const ADMIN: MethodPath[] = [["POST", "sim/band"], ["POST", "sim/fault"], ["POST", "sim/step"], ["POST", "reset"], ["PATCH", "config"], ["POST", "config/reset"], ["POST", "robot/mode"], ["POST", "llm"], ["POST", "llm/mock"], ["GET", "identity"], ["PUT", "identity/:id"], ["DELETE", "identity/:id"]];
+  const ADMIN: MethodPath[] = [["POST", "sim/band"], ["POST", "sim/fault"], ["POST", "sim/step"], ["POST", "reset"], ["PATCH", "config"], ["POST", "config/reset"], ["POST", "robot/mode"], ["POST", "llm"], ["POST", "llm/mock"], ["GET", "identity"], ["PUT", "identity/:id"], ["DELETE", "identity/:id"], ["POST", "identity/migrate"]];
   const FAMILY: MethodPath[] = [
     ["GET", "state"], ["GET", "notifications"], ["GET", "alerts"], ["GET", "alerts/:id"], ["GET", "tasks"], ["GET", "tasks/:id"], ["GET", "patrol/logs"], ["GET", "patrol/reports"], ["GET", "patrol/reports/:id"],
     ["GET", "summary"], ["GET", "metrics"], ["GET", "llm"], ["GET", "events/stream"], ["POST", "voice"], ["POST", "chat"], ["POST", "task"], ["POST", "fetch/confirm"], ["POST", "fetch/taken"],

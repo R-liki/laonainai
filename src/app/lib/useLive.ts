@@ -81,9 +81,8 @@ export function useLive<T extends readonly string[]>(paths: T, opts: { intervalM
   }, [refresh, intervalMs, sse]);
 
   // 401 / 403 既看业务 code, 也看 HTTP 状态(非 JSON 的 401/403 没有 code)
-  // gate: 只有列出的路径的 401 / 403 才算 denied(同一订阅里混有更高角色的接口时用, 如家属页面里的 vitals); 默认全部路径
-  const gate = opts.gate;
-  const denied = useMemo(() => !!error && (gate ?? list).includes(error.path) && (error.code === "unauthorized" || error.code === "forbidden" || error.status === 401 || error.status === 403), [error, list, gate]);
+  // 401 / 403 既看业务 code, 也看 HTTP 状态(非 JSON 的 401 / 403 没有 code); 取第一条失败路径的结论
+  const denied = useMemo(() => !!error && (error.code === "unauthorized" || error.code === "forbidden" || error.status === 401 || error.status === 403), [error]);
   return { data, error, denied, connected, refreshing, refresh };
 }
 

@@ -113,7 +113,7 @@ def test_hr_bytes_round_trip():
 def test_plx_bytes_round_trip():
     assert plx_bytes(98, 72) == b"\x00\x62\x00\x48\x00"  # flags + SpO2 + 脉率 = 5 字节
     assert plx_bytes(98.5, 72.5) == b"\x00\xd9\xf3\xd5\xf2"  # 98.5 = 985e-1, 72.5 = 725e-1
-    assert gatt.parse_pulse_oximetry(plx_bytes(97, 0)) == (97, 0)
+    assert gatt.parse_pulse_oximetry(plx_bytes(97, 0)) == (97, None)  # 脉率 0 = 没拿到信号, 不是有效读数
     assert plx_bytes(98, 72, fast=(95, 80)) == b"\x01\x62\x00\x48\x00\x5f\x00\x50\x00"  # bit0: Fast 排在 Normal 之后
     assert plx_bytes(98, 72, slow=(96, 74)) == b"\x02\x62\x00\x48\x00\x60\x00\x4a\x00"  # bit1: Slow
     assert plx_bytes(98, 72, status=True) == b"\x04\x62\x00\x48\x00\x00\x00"  # bit2: Measurement Status(16 位, 2 字节)

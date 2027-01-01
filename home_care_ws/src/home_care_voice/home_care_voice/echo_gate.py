@@ -4,7 +4,7 @@
 - 播报中静音 ASR(否则麦克风会把自己刚说的话送进识别); 播报结束后再静音 tail_mute_ms(默认 300 ms), 等尾音和混响过去;
 - 看门狗: TTS 没有回报结束时, 在 max_speak_ms = min(60 s, 3 s + 0.35 s × 字数) 之后强制解除静音。
   绝不会因为 TTS 崩溃 / 播放器卡死而永久静音;
-- 文本回声: 规范化(去空白和标点)后长度 ≥ 6、且仍在那句播报的回声窗口内(8 s 起, 每字加 250 ms, 上限 20 s —— 长句播得久,
+- 文本回声: 规范化(去空白和标点)后长度 ≥ 6、且仍在那句播报的回声窗口内(8 s 起, 每字加 250 ms, 上限 30 s —— 长句播得久,
   播完之前都算)、且是最近播报文本(规范化后)的子串 → 视为回声丢弃。保留最近 5 句播报。与后端 voice.ts 的 ECHO_* 常量保持一致。
 
 EchoGate 带一把可重入锁: 播报开始 / 结束可能来自 TTS 工作线程, tick 在定时器线程, 两者会并发访问。
@@ -26,7 +26,7 @@ WATCHDOG_MAX_MS = 60_000
 DEFAULT_TAIL_MUTE_MS = 300
 ECHO_BASE_MS = 8_000            # = 后端 voice.ts ECHO_BASE_MS
 ECHO_PER_CHAR_MS = 250           # = 后端 ECHO_PER_CHAR_MS
-ECHO_MAX_MS = 20_000             # = 后端 ECHO_MAX_MS
+ECHO_MAX_MS = 30_000             # = 后端 ECHO_MAX_MS(LLM 回复最长 80 字 ≈ 28 s)
 MIN_ECHO_CHARS = 6
 HISTORY_SIZE = 5
 
@@ -37,7 +37,7 @@ def normalize(text: str) -> str:
 
 
 def echo_window_ms(norm_text: str) -> int:
-    """回声窗口: min(20000, 8000 + 250 × 规范化字数)。与后端 voice.ts isEcho 相同。"""
+    """回声窗口: min(30000, 8000 + 250 × 规范化字数)。与后端 voice.ts isEcho 相同。"""
     return min(ECHO_MAX_MS, ECHO_BASE_MS + ECHO_PER_CHAR_MS * len(norm_text or ""))
 
 

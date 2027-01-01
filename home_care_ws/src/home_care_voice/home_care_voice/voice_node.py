@@ -421,7 +421,9 @@ class VoiceNode(Node):
     # ---------- 文本出口 ----------
     def _emit(self, text: str) -> None:
         """VoiceLoop 的文本出口: 默认发布 /home/voice/in(bridge 原样 POST 到后端); 配了 api_base 就直接 POST。"""
-        self.get_logger().info(f"发出指令: 「{text}」")
+        # 默认(info)级别不写指令原话(可能含健康信息), 原话只在 debug 级别; 字数足够排障
+        self.get_logger().info(f"发出指令: {len(text)} 字")
+        self.get_logger().debug(f"发出指令原话: 「{text}」")
         if self._api_base:
             threading.Thread(target=self._post_voice, args=(text,), daemon=True, name="voice_post").start()
         else:
@@ -446,7 +448,8 @@ class VoiceNode(Node):
 
     def _on_asr(self, result: dict) -> None:
         self.get_logger().info(
-            f"识别({result['source']}, {result['audio_ms']} ms 音频 / {result['ms']} ms): 「{result['text']}」 → {result['result']}")
+            f"识别({result['source']}, {result['audio_ms']} ms 音频 / {result['ms']} ms): {len(result['text'])} 字 → {result['result']}")
+        self.get_logger().debug(f"识别原话: 「{result['text']}」")  # 原话只在 debug 级别(ROS 日志没有保留期限策略)
         if self._auto_false_wake and result["source"] == "kws" and not result["text"]:
             self.get_logger().warning("唤醒后没有听到任何指令, 记一次误唤醒")
             if self.wake_gate.record_false_wake(now_ms()) and self.wake_gate.mode != "kws":

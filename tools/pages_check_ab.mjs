@@ -129,7 +129,8 @@ async function screenScenes() {
   await shot("shot_ab_screen_asking.png");
   const before = (await ok(BASE, "state")).alerts.find((a) => a.elderId === "A01");
   if (asking) await click("不需要");
-  const after = (await ok(BASE, "state")).alerts.find((a) => a.elderId === "A01");
+  let after = (await ok(BASE, "state")).alerts.find((a) => a.elderId === "A01"); // 点击是异步请求: 等接口生效(最多 5 s)
+  for (let i = 0; i < 50 && after?.state === "pending_confirm"; i++) { await sleep(100); after = (await ok(BASE, "state")).alerts.find((a) => a.elderId === "A01"); }
   const gone = await waitGone("机器人想问您", 5000);
   record("S3", "健康询问 → 按【不需要】: 告警 declined, 无呼叫", asking && before?.state === "pending_confirm" && after?.state === "declined" && gone && (await ok(BASE, "emergency")).items.length === 0,
     `询问 ${asking ? "出现" : "未出现"}, 告警 ${before?.state ?? "-"} → ${after?.state ?? "-"}, 呼叫 ${(await ok(BASE, "emergency")).items.length} 条`);

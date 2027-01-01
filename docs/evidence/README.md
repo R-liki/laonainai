@@ -13,13 +13,13 @@
 | 文件 | 内容 | 产出命令 |
 |---|---|---|
 | `build_cloud.txt` | tsc 0 报错 · eslint 0 · `next build` 成功(四个页面 + API) | `npx tsc --noEmit && npm run lint && npm run build` |
-| `vitest_cloud.txt` | vitest **253/253**(引擎 / 随机压力 / 回声审计 / LLM 单测 / HTTP / 身份与角色) | `HOME_CARE_URL=… HOME_CARE_TEST_DATABASE_URL=… npx vitest run` |
-| `identity_roles_cloud.txt` | 身份加密 20 + 角色分级 20 = **40/40**(专用测试库) | `HOME_CARE_TEST_DATABASE_URL=… npx vitest run tests/identity.test.ts tests/roles_http.test.ts` |
-| `pytest_ros_cloud.txt` | ROS 包纯逻辑单测 **251/251**(band 124 · voice 63 · vision 56 · gazebo / bridge 既有 8; 不需要 ROS) | `python3 -m pytest -q home_care_ws/src/*/test` |
+| `vitest_cloud.txt` | vitest **281/281**(引擎 / 随机压力 / 回声审计 / LLM 单测 / HTTP / 身份与角色) | `HOME_CARE_URL=… HOME_CARE_TEST_DATABASE_URL=… npx vitest run` |
+| `identity_roles_cloud.txt` | 身份加密 20 + 角色分级 21 = **41/41**(专用测试库) | `HOME_CARE_TEST_DATABASE_URL=… npx vitest run tests/identity.test.ts tests/roles_http.test.ts` |
+| `pytest_ros_cloud.txt` | ROS 包纯逻辑单测 **253/253**(band 126 · voice 63 · vision 56 · gazebo / bridge 既有 8; 不需要 ROS) | `python3 -m pytest -q home_care_ws/src/*/test` |
 | `smoke_10_rounds_cloud.txt` | 三幕冒烟 **10/10**(后端仿真执行器) | `python3 tools/smoke_home_core.py --rounds 10` |
 | `emergency_scenarios_cloud.txt` | 紧急联系 **9/9** 项断言 | `python3 tools/emergency_scenarios.py --out …` |
 | `fake_band_cloud.txt` | 假手环 → 真实后端 ingest 链路 8 项全过 | `python3 home_care_ws/src/home_care_band/test/run_fake_band.py` |
-| `family_page_ab.txt` + `shot_ab_family_*.png` | 家属端页面 Chromium 无头 **8/8**; 横幅最大 308 ms | `node tools/family_page_check_ab.mjs --out docs/evidence` |
+| `family_page_ab.txt` + `shot_ab_family_*.png` | 家属端页面 Chromium 无头 **8/8**; 横幅最大 294 ms | `node tools/family_page_check_ab.mjs --out docs/evidence` |
 | `pages_ab.txt` + `shot_ab_screen_*.png` `shot_ab_console_*.png` `shot_ab_login_*.png` | `/screen` `/login` `/console` **14/14**(含配置令牌后的登录 / 家属 403 / 管理员 200) | `node tools/pages_check_ab.mjs --out docs/evidence --secured …` |
 | `llm_intent_eval_mock.txt` | 55 条改写指令 mock **55/55** —— **只证明评测管线, 不代表模型能力** | `node tools/llm_intent_eval.mjs --mock --out …` |
 | `llm_intent_eval.txt` | 真实模型: **待测**(未配密钥, LLM 未开启) | `node tools/llm_intent_eval.mjs --out …` |

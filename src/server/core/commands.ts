@@ -46,8 +46,10 @@ function resolvePlan(e: Engine, rule: Parsed, plan: VoicePlan | null): Parsed & 
   if (plan) {
     const it = plan.intent === "fetch" ? item(plan.itemId ?? "") : undefined;
     const valid =
-      INTENTS.includes(plan.intent) && (plan.source !== "llm" || plan.intent === rule.intent) &&
-      !(plan.source === "llm_override" && isCriticalIntent(plan.intent) && plan.allowCritical !== true) &&
+      INTENTS.includes(plan.intent) &&
+      ((plan.source === "llm" || plan.source === "rule") ? plan.intent === rule.intent : true) && // "一致"/规则 路径必须真的一致
+      // 改判: 规则已认出关键意图时不能被改走; 改成关键意图必须带 allowCritical
+      !(plan.source === "llm_override" && (isCriticalIntent(rule.intent) || (isCriticalIntent(plan.intent) && plan.allowCritical !== true))) &&
       (plan.intent !== "fetch" || !!it?.enabled);
     if (valid) return { intent: plan.intent, itemId: it?.id ?? plan.itemId, text: rule.text, source: plan.source, reason: plan.reason };
     e.event("llm_plan_rejected", { plan: plan.intent, source: plan.source });

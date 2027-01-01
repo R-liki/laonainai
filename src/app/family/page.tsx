@@ -1,8 +1,9 @@
 "use client";
 // 家属端 / 护理端页面(M6 P0 部分): 紧急联系横幅、tel:120 一键拨打、停止呼叫 / 已处理、老人手环读数、机器人屏幕镜像。
 // 数据: /api/state 每 1 s 轮询 + /api/events/stream (SSE) 事件到达立即刷新 → 告警到弹窗 ≤ 1 s。
-// 口令: 局域网访问时在输入框填 HOME_CARE_API_TOKEN, 存在浏览器 localStorage。
-import { useCallback, useEffect, useMemo, useState } from "react";
+// 口令: 局域网访问时在输入框填访问令牌(HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN, 见 docs/privacy.md), 存在浏览器 localStorage;
+// 强制模式下未登录(401 / 403)时显示"请先登录", 不让页面看起来像"没有通知"。
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Json = Record<string, any>;
 const API = "/api";
@@ -32,6 +33,8 @@ export default function FamilyPage() {
   const [message, setMessage] = useState("");
   const [msgTimer, setMsgTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [showConsole, setShowConsole] = useState(false);
+  const [denied, setDenied] = useState(false); // 强制模式下未登录或角色不足
+  const lock = useRef(false); // 事件回调里用: disabled 渲染出来之前的那一拍也挡住连点
 
   const refresh = useCallback(async () => {
     const t = localStorage.getItem("home_care_token") || null;
@@ -39,6 +42,7 @@ export default function FamilyPage() {
     if (s.ok) setState(s);
     if (c.ok) setCalls(c.items);
     if (n.ok) setNotes(n.items);
+    setDenied([s, c, n].every((r) => !r.ok && (r.code === "unauthorized" || r.code === "forbidden")));
   }, []);
 
   // 1 s 轮询(兜底) + SSE(即时)
@@ -62,11 +66,17 @@ export default function FamilyPage() {
   const activeCalls = useMemo(() => calls.filter((c) => c.status === "triggered"), [calls]);
   const asking = alerts.filter((a) => a.state === "pending_confirm");
   const act = async (path: string, body: unknown, okText: string) => {
-    const r = await api(path, body, localStorage.getItem("home_care_token") || null);
-    setMessage(r.ok ? okText : `失败: ${r.message ?? ""}`);
-    if (msgTimer) clearTimeout(msgTimer);
-    setMsgTimer(setTimeout(() => setMessage(""), 6000));
-    await refresh();
+    if (lock.current) return; // 防连点: 第二次点击会得到"已取消 / 已处理"的冲突, 把成功提示盖掉
+    lock.current = true;
+    try {
+      const r = await api(path, body, localStorage.getItem("home_care_token") || null);
+      setMessage(r.ok ? okText : `失败: ${r.message ?? ""}`);
+      if (msgTimer) clearTimeout(msgTimer);
+      setMsgTimer(setTimeout(() => setMessage(""), 6000));
+      await refresh();
+    } finally {
+      lock.current = false;
+    }
   };
 
   return (
@@ -84,6 +94,13 @@ export default function FamilyPage() {
       </header>
 
       {message && <div className="mt-4 rounded-lg bg-slate-100 px-4 py-2 text-sm">{message}</div>}
+
+      {denied && (
+        <div role="alert" className="mt-4 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-lg">
+          请先登录：配置了访问口令后，家属端要用家属或更高角色的口令才能查看。
+          <a href="/login?next=/family" className="ml-4 rounded-lg bg-blue-700 px-4 py-2 font-bold text-white hover:bg-blue-800">去登录</a>
+        </div>
+      )}
 
       {/* 紧急横幅: 有拨号中的呼叫 */}
       {activeCalls.length > 0 && (

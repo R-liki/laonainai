@@ -856,6 +856,12 @@ describe("语音意图与运动学", () => {
     ["先不拿水杯了", "cancel"], ["把巡检停了", "cancel"], ["巡逻先停一停", "cancel"], ["别拿了", "cancel"], ["停止呼叫", "cancel"],
     ["不用了, 谢谢", "decline_help"], ["吃过药了", "med_ack"], ["我身体还行", "health_ok"], ["这个药我不要吃", "med_refuse"], ["不肯吃药", "med_refuse"],
     ["麻烦通知我家里人一声", "need_help"], ["我不行了", "call_help"], ["撑不住了", "call_help"],
+    // 交叉审查 R1 发现的回归与边界(每条都对应一条真实说法)
+    ["药不用吃了", "med_refuse"], ["不用吃药了", "med_refuse"], ["不用了你先停下", "cancel"], ["不用了取消吧", "cancel"], ["不用了, 谢谢", "decline_help"],
+    ["不要联系家里人", "decline_help"], ["不想通知家里人", "decline_help"], ["先不通知家里人", "decline_help"], ["不联系子女", "decline_help"],
+    ["空调停了", "unknown"], ["电梯停了", "unknown"], ["降压药停了两天了", "unknown"], ["我心脏停了", "unknown"], ["你先停了", "cancel"], ["把巡检停了", "cancel"],
+    ["我吃过药了吗", "unknown"], ["吃过药没有", "unknown"], ["吃过药了", "med_ack"], ["今天天气还行", "unknown"], ["我身体还行", "health_ok"],
+    ["不要吃凉的帮我拿热水", "fetch_unsupported"], ["等一下停下", "cancel"], ["等一下停一下", "cancel"], ["分别拿遥控器和水杯", "fetch"],
   ])("口语改写“%s” → %s(规则解析, 不依赖 LLM)", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
 
   it("回声防线运行期闸门: 含指令词的文案不播报, 只记 say_blocked", () => {

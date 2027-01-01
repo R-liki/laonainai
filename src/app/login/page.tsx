@@ -21,9 +21,10 @@ const FIELD = "mt-4 block w-full rounded-xl border-4 border-slate-400 bg-white p
 const SUBMIT = "min-h-20 rounded-2xl bg-blue-700 px-12 py-6 text-3xl font-bold text-white hover:bg-blue-800 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-blue-300 disabled:cursor-not-allowed disabled:opacity-50";
 const SECONDARY = "min-h-20 rounded-2xl border-4 border-slate-500 bg-white px-12 py-6 text-3xl font-bold text-slate-900 hover:bg-slate-100 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-slate-400";
 
-/** 跳转目标只收站内路径: 以单个 / 开头("//主机" 与 "/\\主机" 会被浏览器当成外站), 其余一律回 /console */
+/** 跳转目标只收站内路径: 以单个 / 开头("//主机" 与 "/\\主机" 会被浏览器当成外站, 控制字符 / 制表符会被浏览器忽略后再跳到外站),
+ *  且只由可打印 ASCII 组成; 其余一律回 /console */
 function safeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return HOME;
+  if (!raw || !/^\/(?![\/\\])[\x21-\x7E]+$/.test(raw)) return HOME;
   return raw;
 }
 

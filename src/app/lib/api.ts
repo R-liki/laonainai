@@ -38,15 +38,6 @@ export async function api(path: string, body?: unknown, opts: ApiOptions = {}): 
   return { ok: res.ok, status: res.status, message: text };
 }
 
-/** 取纯文本全文(巡检报告 Markdown、NDJSON 导出等): api() 对非 JSON 响应只保留前 300 字。失败抛错(由调用方显示)。 */
-export async function apiText(path: string, opts: ApiOptions = {}): Promise<{ text: string; status: number; contentType: string }> {
-  const token = opts.token === undefined ? getToken() : opts.token;
-  const res = await fetch(`/api/${path}`, { method: "GET", headers: { ...(token && { "x-api-key": token }) }, cache: "no-store" });
-  const text = await res.text();
-  if (!res.ok) throw new Error(text.slice(0, 200) || `HTTP ${res.status}`);
-  return { text, status: res.status, contentType: res.headers.get("content-type") ?? "" };
-}
-
 export const isDenied = (r: ApiResult) => !r.ok && (r.status === 401 || r.status === 403 || r.code === "unauthorized" || r.code === "forbidden");
 export const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString("zh-CN", { hour12: false }) : "-");
 export const fmtDateTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("zh-CN", { hour12: false }) : "-");

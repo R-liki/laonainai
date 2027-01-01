@@ -15,9 +15,10 @@ import type { ChatContext } from "../core/llm/chat";
 import { evaluateStrategy, graspContext } from "../core/llm/grasp_planner";
 import type { BandMode, CommandResult, EngineState } from "../core/types";
 import { getLlm } from "../llm/service";
+import { speechRisk } from "../core/voice";
 import type { Engine } from "../core/engine";
 import { IdentityKeyError } from "../core/identity-crypto";
-import { deleteIdentity, identityItems, identityKeySource, identityMap, privacyStatus, putIdentity } from "../identity";
+import { deleteIdentity, ensureIdentityEncrypted, identityItems, identityKeySource, identityMap, privacyStatus, putIdentity } from "../identity";
 import { patrolJson, resetAll, withEngine } from "../store";
 import * as Q from "./queries";
 import { atLeast, capabilitiesOf, forbiddenMessage, LEVEL, tokensConfigured, type Access, type Role } from "./roles";
@@ -141,6 +142,9 @@ export const routes: Route[] = [
   { method: "POST", path: "med/trigger", help: "{elder_id} 手动触发服药提醒", run: body(z.strictObject({ elder_id: elderId, schedule_id: z.string().max(40).optional() }), (v) => command((e) => C.triggerMed(e, v.elder_id, v.schedule_id))) },
   { method: "POST", path: "med/ack", help: "{task_id?, source, response?: taken|refused}", run: body(z.strictObject({ task_id: z.string().max(40).optional(), source, response: z.enum(["taken", "refused"]).default("taken") }), (v) => command((e) => ackMed(e, v.task_id ?? null, v.response, v.source))) },
   { method: "PUT", path: "med/schedules", role: "caregiver", help: "新增/修改服药计划", run: body(z.strictObject({ id: z.string().regex(/^[\w-]{1,40}$/), elder_id: elderId, time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), med_name: z.string().min(1).max(30), slot: z.string().max(10), color: z.string().max(10), waypoint_id: z.enum(["P2", "P3"]), enabled: z.boolean() }), async (v) => {
+    // 药名 / 颜色 / 药盒格会被机器人播报("A01 您好, 该吃<药名>了, 药盒<颜色><格>"): 不能含会被麦克风截成指令的片段, 否则播报会被回声防线拦成静默
+    const risky = [...new Set([...speechRisk(v.med_name), ...speechRisk(`${v.color}${v.slot}`)])];
+    if (risky.length) return fail(400, "invalid", `药名 / 颜色 / 药盒格里不能含指令词(${risky.join("、")}), 否则播报会被回声防线拦截`);
     const sch = { id: v.id, elderId: v.elder_id, time: v.time, medName: v.med_name, slot: v.slot, color: v.color, waypointId: v.waypoint_id, enabled: v.enabled };
     return command((e) => {
       if (!e.s.schedules.some((s) => s.id === sch.id) && e.s.schedules.length >= 20) return { ok: false, code: "conflict", message: "服药计划最多 20 条" };
@@ -277,6 +281,7 @@ export const routes: Route[] = [
     return keyErrors(async () => Response.json({ ok: true, message: "已加密保存", item: await putIdentity((await current()).run, { elderId: parsed.data.elder_id, displayName: parsed.data.display_name, familyContact: parsed.data.family_contact || null }) }));
   } },
   { method: "DELETE", path: "identity/:id", role: "admin", help: "删除映射(之后只显示编号)", run: async (c) => ((await deleteIdentity((await current()).run, c.params[0])) ? Response.json({ ok: true, message: "已删除" }) : fail(404, "not_found", "映射不存在")) },
+  { method: "POST", path: "identity/migrate", role: "admin", help: "把老库里的明文身份映射加密回写(用 SQL 导入旧数据后调用; 平时启动后自动做一次)", run: async () => { await ensureIdentityEncrypted(true); return Response.json({ ok: true, message: "已检查并加密明文身份映射" }); } },
 ];
 
 export function match(method: string, segments: string[]) {

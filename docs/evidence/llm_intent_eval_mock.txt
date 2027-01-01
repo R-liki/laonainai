@@ -2,7 +2,7 @@
 
 **mock 脚本结果，只证明管线通畅，不代表任何模型能力**
 
-日期: 2027/1/1 22:31:43  服务: http://127.0.0.1:3000  模式: mock(每条前排脚本 {intent, item_id, confidence: 0.95})  模型: mock 脚本(mock)  用例: tools/llm_paraphrases.json(55 条)
+日期: 2027/1/1 23:26:36  服务: http://127.0.0.1:3000  模式: mock(每条前排脚本 {intent, item_id, confidence: 0.95})  模型: mock 脚本(mock)  用例: tools/llm_paraphrases.json(55 条)
   (运行前模式 off → mock → off, 已恢复; mock 脚本已清空)
 
 | # | 原话 | 期望 | 实际 | 判定 | reconcile 原因 |
