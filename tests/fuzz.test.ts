@@ -50,7 +50,11 @@ function invariants(e: Engine, where: string) {
   const active = activeTaskId ? tasks[activeTaskId] : null;
   if (!r.estop && active && active.kind !== "emergency" && Object.values(tasks).some((t) => t.kind === "emergency")) fail("紧急任务未抢占");
   for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && !Object.values(tasks).some((t) => t.kind === "emergency" && t.data.alertId === a.id)) fail(`待确认告警没有紧急任务 ${a.id}`);
-  for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && clock.now - a.promptedAt > rules.ackTimeoutS * 1000 + 500) fail(`告警超时未升级 ${a.id}`);
+  // 询问阶段满 ackTimeoutS 必须转移(进入倒计时 / declined / 升级); 倒计时阶段到点必须升级
+  for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && a.helpPhase === "ask" && clock.now - a.promptedAt > rules.ackTimeoutS * 1000 + 500) fail(`告警询问超时未转移 ${a.id}`);
+  for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && a.helpPhase === "countdown" && a.countdownEndsAt != null && clock.now > a.countdownEndsAt + 500) fail(`拨号倒计时到点未升级 ${a.id}`);
+  // 老人说"不需要"的告警绝不产生紧急呼叫
+  for (const a of Object.values(alerts)) if (a.state === "declined" && a.emergencyCallId) fail(`declined 告警不应有紧急呼叫 ${a.id}`);
   for (const m of Object.values(monitors)) if (m.activeAlertId && !alerts[m.activeAlertId]) fail("监测器指向已结束告警");
   for (const a of Object.values(alerts)) if (a.type === "vital_abnormal" && monitors[a.deviceId!].activeAlertId !== a.id) fail(`告警失联 ${a.id}`);
 }

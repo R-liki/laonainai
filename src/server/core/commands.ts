@@ -1,13 +1,14 @@
 // 外部命令 -> 引擎。语音只用于执行指令, 不作身份认证。
 import { DEFAULT_RULES, DEFAULT_SCHEDULES } from "./config";
+import { resolveEmergencyCall } from "./emergency";
 import type { Engine } from "./engine";
-import { ackAlert, closeAlert, escalate, processSample, raiseHelp, sendAlertNotice } from "./health";
+import { ackAlert, closeAlert, escalate, processSample, raiseHelp, respondHelp, sendAlertNotice } from "./health";
 import { graspable } from "./kinematics";
 import { detectedItem, waypoint } from "./layout";
 import { ackMed, createMedTask } from "./tasks/medication";
 import { confirmFetch, createFetchTask, itemTaken } from "./tasks/fetch";
 import { createPatrolTask } from "./tasks/patrol";
-import { STATE_VERSION, type ActionResult, type BandMode, type CommandResult, type EngineState, type Monitor, type PersonState, type Rules } from "./types";
+import { STATE_VERSION, type ActionResult, type Alert, type BandMode, type CommandResult, type EngineState, type Monitor, type PersonState, type Rules } from "./types";
 import { isEcho, parseIntent } from "./voice";
 
 export const MANUAL_EPOCH = Date.parse("2027-01-05T09:00:00+08:00");
@@ -18,10 +19,10 @@ export function initialState(run: number, mode: "realtime" | "manual", wall: num
   const band = (id: string) => ({ deviceId: id, mode: "normal" as BandMode, source: "sim" as const, last: null, lastSampleAt: 0 });
   return {
     schema: STATE_VERSION, run, clock: { mode, now: mode === "manual" ? MANUAL_EPOCH : wall, wall }, rng: 20270101 + (run - 1) * 7919,
-    seq: { task: 0, alert: 0, notif: 0, action: 0 }, rules: structuredClone(DEFAULT_RULES),
-    robot: { x, y, yaw, arm: "safe", holding: null, tray: null, battery: 90, estop: false, lowBatteryNotified: false, screen: { title: "待命", lines: [] }, light: "blue", action: null, navMode: "sim" },
+    seq: { task: 0, alert: 0, notif: 0, action: 0, call: 0 }, rules: structuredClone(DEFAULT_RULES),
+    robot: { x, y, yaw, arm: "safe", holding: null, tray: null, battery: 90, estop: false, lowBatteryNotified: false, screen: { title: "待命", lines: [], alertId: null }, light: "blue", action: null, navMode: "sim" },
     bracelets: { A01: band("A01"), A02: band("A02") }, monitors: { A01: monitor("A01"), A02: monitor("A02") },
-    alerts: {}, tasks: {}, activeTaskId: null,
+    alerts: {}, emergencyCalls: {}, tasks: {}, activeTaskId: null,
     faults: { navFail: 0, detectFail: 0, graspFail: 0, arrivalErrorM: null, arrivalErrorDeg: null, arrivalErrorTimes: 0 },
     schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], escalatedMeds: [], person: null,
     recentNotify: {}, recentSays: [], vitalSavedAt: {}, waveGreetedAt: 0,
@@ -45,7 +46,15 @@ export function handleVoice(e: Engine, input: string): CommandResult {
   };
   const open = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || (a.state === "escalated" && !a.elderResponded)));
   const pending = open.filter((a) => a.state === "pending_confirm");
+  // 老人还可以回答"需要/不需要"的告警(已说过不需要的也允许改口)
+  const answerable = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || a.state === "declined"));
   const active = e.activeTask();
+  // 普通否定(没有健康告警待回答时): 取物确认 / 服药 / 应答
+  const negation = (): CommandResult => {
+    if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, false));
+    return reply(true, "好的。");
+  };
+  const pickOne = (): Alert | null | "ambiguous" => (answerable.length > 1 ? "ambiguous" : (answerable[0] ?? null));
 
   switch (p.intent) {
     case "repeat": {
@@ -60,6 +69,23 @@ export function handleVoice(e: Engine, input: string): CommandResult {
       return { ...setEstop(e, true), intent: p.intent };
     case "call_help":
       return { ...raiseHelp(e, null, "语音呼叫"), intent: p.intent };
+    case "need_help": {
+      // 老人回答"需要": 立即联系家属并拨 120。没有进行中的告警时等同主动呼叫(要求打 120 的也记 120 呼叫)
+      const wants120 = /120|急救|救护车/.test(p.text);
+      const a = pickOne();
+      if (a === "ambiguous") return reply(false, "现在有两条健康提醒, 为避免弄错, 请告诉我编号或在屏幕上按。", "ambiguous");
+      if (a) return withIntent(respondHelp(e, a.id, "need_help", "voice"));
+      const escalated = open.find((x) => x.state === "escalated");
+      if (escalated && wants120) return withIntent(respondHelp(e, escalated.id, "need_help", "voice"));
+      return { ...raiseHelp(e, null, "语音: 请求帮助", wants120), intent: p.intent };
+    }
+    case "decline_help": {
+      // 老人回答"不需要": 不联系任何人、不拨 120。没有健康告警待回答时按普通否定处理
+      const a = pickOne();
+      if (a === "ambiguous") return reply(false, "现在有两条健康提醒, 为避免弄错, 请告诉我编号或在屏幕上按。", "ambiguous");
+      if (a) return withIntent(respondHelp(e, a.id, "decline_help", "voice"));
+      return negation();
+    }
     case "unwell": {
       if (!open.length) return { ...raiseHelp(e, null, "语音: 表示不舒服"), intent: p.intent };
       // 宁可多通知: 表示不舒服时, 所有未回应告警立即升级
@@ -83,8 +109,7 @@ export function handleVoice(e: Engine, input: string): CommandResult {
     }
     case "no":
       if (pending.length) return reply(false, "我没听清, 您现在身体感觉怎么样? 也可以在屏幕上确认。", "ambiguous");
-      if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, false));
-      return reply(true, "好的。");
+      return negation();
     case "med_ack":
       return withIntent(ackMed(e, null, "taken", "voice"));
     case "med_refuse":
@@ -95,8 +120,11 @@ export function handleVoice(e: Engine, input: string): CommandResult {
       const help = Object.values(e.s.alerts).find((a) => a.type === "call_help");
       if (help && /呼叫|不用|算了/.test(p.text)) {
         sendAlertNotice(e, help, "info", "老人取消了呼叫");
+        // 关联的紧急呼叫一并取消(老人自己撤销)
+        if (help.emergencyCallId && e.s.emergencyCalls[help.emergencyCallId]?.status === "triggered") resolveEmergencyCall(e, help.emergencyCallId, "cancel", "voice", "老人语音取消呼叫");
         closeAlert(e, help, "closed", "老人语音取消呼叫");
-        return reply(true, "好的, 已取消呼叫, 并告知家属。");
+        // 播报里不用"取消"二字: 麦克风回声会被解析成取消任务的指令
+        return reply(true, "好的, 已停止呼叫, 并告知家属。");
       }
       // 语音取消只作用于取物/巡检/回位; 吃药提醒和健康告警需要明确确认
       const target = e.openTasks().filter((t) => ["fetch", "patrol", "return_home"].includes(t.kind)).sort((a, b) => Number(b.id === e.s.activeTaskId) - Number(a.id === e.s.activeTaskId) || a.priority - b.priority)[0];
@@ -151,6 +179,11 @@ export function setBand(e: Engine, mode: BandMode | "recover", deviceId: string)
   br.source = "sim";
   e.event("sim_band", { deviceId, mode: br.mode });
   return { ok: true, message: `手环 ${deviceId} 模拟状态: ${br.mode}` };
+}
+
+/** 屏幕 / 页面按钮: 老人对"要不要通知家里人 / 打 120"的回答, 与语音同等效力。 */
+export function respondHealth(e: Engine, alertId: string, answer: "need_help" | "decline_help" | "ok", source: "voice" | "screen" | "page"): CommandResult {
+  return respondHelp(e, alertId, answer, source);
 }
 
 export function ingestSample(e: Engine, s: { deviceId: string; hr: number | null; spo2: number | null; battery: number; link: "online" | "offline"; wearing: boolean }): CommandResult {

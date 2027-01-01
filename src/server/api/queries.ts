@@ -38,7 +38,10 @@ export function stateView(s: EngineState, names: Record<string, string> | null) 
         health: { state: m.state, deviceIssue: m.deviceIssue, alertId: m.activeAlertId },
       };
     }),
-    alerts: Object.values(s.alerts).map((a) => ({ alertId: a.id, elderId: a.elderId, type: a.type, severity: a.severity, state: a.state, items: a.values.items, hr: a.values.hr, spo2: a.values.spo2, startedAt: new Date(a.startedAt).toISOString(), signalLost: a.signalLost })),
+    alerts: Object.values(s.alerts).map((a) => ({ alertId: a.id, elderId: a.elderId, type: a.type, severity: a.severity, state: a.state, items: a.values.items, hr: a.values.hr, spo2: a.values.spo2, startedAt: new Date(a.startedAt).toISOString(), signalLost: a.signalLost,
+      // 紧急联系"先问老人": 询问/倒计时阶段与再问计数, 供家属端/屏幕按钮使用
+      helpPhase: a.helpPhase, countdownEndsAt: a.countdownEndsAt == null ? null : new Date(a.countdownEndsAt).toISOString(), declines: a.declines, reasks: a.reasks, emergencyCallId: a.emergencyCallId })),
+    emergencyCalls: Object.values(s.emergencyCalls).map((c) => ({ callId: c.id, alertId: c.alertId, elderId: c.elderId, trigger: c.trigger, channels: c.channels, status: c.status, createdAt: new Date(c.createdAt).toISOString(), resolvedAt: c.resolvedAt == null ? null : new Date(c.resolvedAt).toISOString(), resolvedBy: c.resolvedBy, note: c.note })),
     medPending: tasks.filter((t) => t.kind === "med_remind").map((t) => ({ taskId: t.id, elderId: t.data.elderId, medName: t.data.medName, slot: `${t.data.color} ${t.data.slot}`, phase: t.phase })),
     person: s.person,
     disclaimer: DISCLAIMER,
@@ -60,7 +63,9 @@ export const listReports = (run: number | null) => db.select().from(T.patrolRepo
 export const listVitals = (run: number, deviceId: string | null, limit: number) =>
   db.select().from(T.vitals).where(and(eq(T.vitals.run, run), deviceId ? eq(T.vitals.deviceId, deviceId) : undefined)).orderBy(desc(T.vitals.id)).limit(limit);
 
-const RECORD_LABEL: Record<string, string> = { created: "已触发", reminded: "已提醒", confirmed: "已确认", escalated: "已升级", elder_responded_after_escalation: "老人已回应", handled_by_caregiver: "护理端已处理", recovered: "已恢复", closed: "已关闭", signal_lost: "信号丢失", severity_upgraded: "级别升高", reprompted: "再次询问" };
+const RECORD_LABEL: Record<string, string> = { created: "已触发", reminded: "已提醒", confirmed: "老人说: 我没事", escalated: "已升级", elder_responded_after_escalation: "老人已回应", handled_by_caregiver: "护理端已处理", recovered: "已恢复", closed: "已关闭", signal_lost: "信号丢失", severity_upgraded: "级别升高", reprompted: "再次询问", countdown_started: "拨号倒计时", declined: "老人说: 不需要", soft_reask: "读数仍异常, 再问一次", emergency_call_cancelled: "家属停止呼叫" };
+
+export const listEmergencyCalls = (run: number | null) => db.select().from(T.emergencyCalls).where(runFilter(T.emergencyCalls.run, run)).orderBy(desc(T.emergencyCalls.createdAt), desc(T.emergencyCalls.callId)).limit(200);
 
 /** 通知卡片补充"处理记录"与当前确认状态(文档 §4.4); 存量字段是发出时刻的快照。 */
 export async function withProcessingRecord<N extends { relatedId: string | null; fields: unknown }>(items: N[]) {

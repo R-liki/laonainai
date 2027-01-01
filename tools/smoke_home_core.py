@@ -98,14 +98,23 @@ def one_round(api: Api, i: int) -> dict:
     got = api.call("med/logs")["items"][0]["state"]
     expect(got == want, f"服药记录 {got} != {want}")
     api.until(idle)
-    # 第三幕: 紧急 + 不确认
+    # 第三幕: 紧急 + 不回答 —— 先问(15 s) → 拨号倒计时(10 s) → 通知家属 + 拨 120
     api.call("sim/band", {"mode": "urgent", "device_id": "A02"})
-    api.step(30)
+    s = api.until(lambda s: s["alerts"], 30)
+    expect(s["alerts"][0]["state"] == "pending_confirm", "告警应先询问老人")
+    api.step(12)
     alert = api.state()["alerts"][0]
-    expect(alert["state"] == "escalated" and alert["severity"] == "urgent", "未按 15s 升级")
+    expect(alert["state"] == "pending_confirm" and alert.get("helpPhase") in ("ask", "countdown"), "询问阶段不应升级")
+    expect(not [n for n in api.call("notifications")["items"] if n["level"] == "emergency"], "询问阶段不应有紧急通知")
+    s = api.until(lambda s: s["alerts"] and s["alerts"][0]["state"] == "escalated", 30)
+    alert = s["alerts"][0]
+    expect(alert["severity"] == "urgent", "应为紧急级别")
     emergencies = [n for n in api.call("notifications")["items"] if n["level"] == "emergency"]
     expect(len(emergencies) == 1, f"紧急通知 {len(emergencies)} 条")
+    calls = api.call("emergency")["items"]
+    expect(len(calls) == 1 and calls[0]["trigger"] == "silent" and "120" in calls[0]["channels"], "沉默超时应记录一条含 120 的紧急呼叫")
     api.call("sim/band", {"mode": "recover", "device_id": "A02"})
+    api.call("health/ack", {"alert_id": alert["alertId"], "source": "caregiver"})
     api.step(8)
     expect(not api.state()["alerts"], "未恢复关闭")
     m = api.call("metrics")

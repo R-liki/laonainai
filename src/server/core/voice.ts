@@ -2,7 +2,7 @@
 import { ITEMS } from "./layout";
 
 export type Intent =
-  | "call_help" | "unwell" | "med_refuse" | "med_not_yet" | "estop" | "cancel" | "taken" | "fetch" | "fetch_unsupported"
+  | "call_help" | "unwell" | "need_help" | "decline_help" | "med_refuse" | "med_not_yet" | "estop" | "cancel" | "taken" | "fetch" | "fetch_unsupported"
   | "repeat" | "med_ack" | "health_ok" | "no" | "yes" | "start_patrol" | "go_home" | "unknown";
 
 export interface Parsed { intent: Intent; itemId?: string; text: string }
@@ -24,6 +24,10 @@ export function parseIntent(input: string): Parsed {
   if (has(/再说一遍|再讲一遍|没听清|听不清|你说什么|说啥/)) return out("repeat");
   if (has(/(取消|不用|撤销)呼叫/)) return out("cancel");
   if (has(/呼叫帮助|呼叫家人|叫人来|帮我叫人|救命|帮帮我|快来人/)) return out("call_help");
+  // 老人对"要不要通知家里人 / 打急救电话"的回答。注意: 机器人的播报里不能出现这些触发词, 否则麦克风会把自己的话当成回答。
+  // 先判"不需要": "别打 120""不需要帮我打 120"这类句子里也有"打 120"。
+  if (has(/不需要|不用了?$|^不用$|不用麻烦|别打|别联系|别通知|不要打|不要叫|不用叫|不用联系|不要通知|不用通知|别叫救护车|我自己来|没大事/)) return out("decline_help");
+  if (has(/需要帮助|需要你们?帮|^需要$|^要$|帮我打\s*(急救|电话|120)|打\s*120|拨打\s*120|联系(子女|家人|家里人)|通知(子女|家人|家里人)|叫救护车|帮我联系/)) return out("need_help");
   // 否定不适("没有不舒服""不难受")要先于不适判断; "不是很好"要先于"很好"。
   const negatedPain = /(没有|没|不)(不舒服|难受|头晕|胸闷|胸痛|疼|痛)/g;
   const rest = text.replace(negatedPain, "");

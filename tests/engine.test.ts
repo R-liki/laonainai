@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import presets from "../src/server/config/arm_presets.json";
 import { confirmFetch } from "../src/server/core/tasks/fetch";
-import { actionResult, handleVoice, ingestSample, initialState, setNavMode, setBand, setEstop, setFaults, setPerson, setRules, taskCommand, triggerMed } from "../src/server/core/commands";
+import { actionResult, handleVoice, ingestSample, initialState, respondHealth, setNavMode, setBand, setEstop, setFaults, setPerson, setRules, taskCommand, triggerMed } from "../src/server/core/commands";
+import { resolveEmergencyCall } from "../src/server/core/emergency";
 import { Engine } from "../src/server/core/engine";
 import { ackAlert } from "../src/server/core/health";
 import { graspable, itemMotion, solvePlace } from "../src/server/core/kinematics";
@@ -120,7 +121,7 @@ describe("健康告警", () => {
     run(e, 8);
     expect(alerts(e)[0].state).toBe("pending_confirm");
     setBand(e, "offline", "A01");
-    run(e, 20);
+    run(e, 32); // 15 s 询问 + 10 s 拨号倒计时
     expect(alerts(e)[0].state).toBe("escalated");
   });
 
@@ -492,7 +493,7 @@ describe("巡检 / 调度 / 安全", () => {
     setEstop(e, true);
     const pos = [e.s.robot.x, e.s.robot.y];
     setBand(e, "mild", "A01");
-    run(e, 30);
+    run(e, 40);
     expect([e.s.robot.x, e.s.robot.y]).toEqual(pos);
     expect(emergencyNotes(e)).toHaveLength(1);
     ackAlert(e, alerts(e)[0].id, "caregiver");
@@ -626,6 +627,8 @@ describe("审查回归(第 3 轮)", () => {
     run(e, 7);
     for (const text of ["嗯", "好的", "知道了"]) expect(handleVoice(e, text)).toMatchObject({ ok: false, code: "ambiguous" });
     run(e, 15);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", helpPhase: "countdown" });
+    run(e, 10);
     expect(alerts(e)[0].state).toBe("escalated");
   });
 
@@ -639,11 +642,204 @@ describe("审查回归(第 3 轮)", () => {
     run(e, 9);
     expect(said(e).filter((t) => t.includes("能听见吗"))).toHaveLength(1);
     expect(alerts(e)[0].state).toBe("pending_confirm");
-    run(e, 7);
-    expect(alerts(e)[0].escalatedAt! - a.promptedAt).toBeLessThanOrEqual(15_500);
+    run(e, 17);
+    expect(alerts(e)[0].escalatedAt! - a.promptedAt).toBeLessThanOrEqual(15_000 + 10_000 + 500);
   });
 
   it.each([["对, 拿吧", "yes"], ["就是它", "yes"], ["不拿了", "cancel"]])("确认阶段口语“%s” → %s", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
+});
+
+describe("紧急联系先问老人 (docs/项目计划.md §4)", () => {
+  const calls = (e: Engine) => Object.values(e.s.emergencyCalls);
+  const raise = (e: Engine, elder = "A01") => {
+    setBand(e, "mild", elder);
+    run(e, 7);
+    return alerts(e).find((a) => a.elderId === elder)!;
+  };
+  // 回声防线: 这些意图若由机器人自己的播报触发, 后果是误拨 120 / 误取消拨号 / 误确认 / 误取消任务 / 急停
+  const CRITICAL = new Set(["need_help", "decline_help", "health_ok", "unwell", "call_help", "cancel", "estop"]);
+  const BROADER = new Set([...CRITICAL, "med_ack", "med_refuse", "taken", "start_patrol"]);
+  // 取物流程里基线自带"我先不拿了"等含"不拿了"的播报(有自己的回声过滤), 取物场景不检查 cancel
+  const NO_CANCEL = new Set([...CRITICAL].filter((i) => i !== "cancel"));
+  const assertSaysSafe = (e: Engine, set: Set<string> = CRITICAL) => {
+    for (const text of said(e)) expect(set.has(parseIntent(text).intent), `播报会被解析成关键指令: "${text}" → ${parseIntent(text).intent}`).toBe(false);
+  };
+
+  it("E1 回答'需要' → 1 s 内通知家属 + 呼叫(含 120)", () => {
+    const e = make();
+    const a = raise(e);
+    const t0 = e.now;
+    expect(handleVoice(e, "需要")).toMatchObject({ ok: true });
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(e.now - t0).toBeLessThanOrEqual(1000);
+    const c = calls(e);
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatchObject({ trigger: "accepted", channels: ["family", "120"], status: "triggered", alertId: a.id, elderId: "A01" });
+    expect(emergencyNotes(e)).toHaveLength(1);
+    expect(emergencyNotes(e)[0].fields).toMatchObject({ emergencyCallId: c[0].id, callTrigger: "accepted" });
+    assertSaysSafe(e);
+  });
+
+  it("E2 回答'不需要' → 不联系、不拨 120、机器人继续任务; 2 分钟后仍异常再问(最多 2 次), 再问不回应也不联系", () => {
+    const e = make();
+    taskCommand(e, { action: "start_fetch", item: "remote" });
+    run(e, 2);
+    raise(e);
+    expect(task(e, "emergency")).toBeDefined();
+    expect(handleVoice(e, "不需要")).toMatchObject({ ok: true, state: "declined" });
+    expect(alerts(e)[0]).toMatchObject({ state: "declined", declines: 1, reasks: 0 });
+    expect(until(e, () => !task(e, "emergency"), 5)).toBe(true);
+    expect(e.activeTask()?.kind).toBe("fetch");
+    run(e, 100);
+    expect(emergencyNotes(e)).toHaveLength(0);
+    expect(calls(e)).toHaveLength(0);
+    expect(alerts(e)[0].state).toBe("declined");
+    run(e, 21);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", reasks: 1, declines: 1 }); // 软再问
+    run(e, 16);
+    expect(alerts(e)[0]).toMatchObject({ state: "declined", reasks: 1 });
+    run(e, 121);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", reasks: 2 });
+    run(e, 16);
+    expect(alerts(e)[0].state).toBe("declined");
+    run(e, 600);
+    expect(alerts(e)[0]).toMatchObject({ state: "declined", reasks: 2 });
+    expect(emergencyNotes(e)).toHaveLength(0);
+    expect(calls(e)).toHaveLength(0);
+    assertSaysSafe(e, NO_CANCEL);
+  });
+
+  it("E3 沉默: 15 s 询问 + 10 s 倒计时 → 通知家属 + 拨打 120; 倒计时中说'不需要'可取消", () => {
+    const e = make();
+    const a = raise(e);
+    expect(until(e, () => alerts(e)[0].helpPhase === "countdown", 20)).toBe(true);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", helpPhase: "countdown" });
+    expect(alerts(e)[0].promptedAt === a.promptedAt).toBe(true);
+    expect(calls(e)).toHaveLength(0);
+    expect(until(e, () => alerts(e)[0]?.state === "escalated", 15)).toBe(true);
+    const gap = alerts(e)[0].escalatedAt! - a.promptedAt;
+    expect(gap).toBeGreaterThanOrEqual(25_000);
+    expect(gap).toBeLessThan(26_000);
+    expect(calls(e)).toHaveLength(1);
+    expect(calls(e)[0]).toMatchObject({ trigger: "silent", channels: ["family", "120"], status: "triggered" });
+    expect(emergencyNotes(e)).toHaveLength(1);
+    expect(emergencyNotes(e)[0].fields).toMatchObject({ callTrigger: "silent" });
+    assertSaysSafe(e);
+
+    const f = make();
+    raise(f);
+    until(f, () => alerts(f)[0].helpPhase === "countdown", 20);
+    expect(handleVoice(f, "不用了")).toMatchObject({ ok: true, state: "declined", cancelledCountdown: true });
+    run(f, 30);
+    expect(alerts(f)[0].state).toBe("declined");
+    expect(calls(f)).toHaveLength(0);
+    expect(emergencyNotes(f)).toHaveLength(0);
+  });
+
+  it("E4 回答'我没事' → confirmed 不升级; 确认后仍异常 60 s 只通知家属, 不拨 120", () => {
+    const e = make();
+    raise(e);
+    expect(handleVoice(e, "我没事")).toMatchObject({ ok: true });
+    expect(alerts(e)[0].state).toBe("confirmed");
+    run(e, 70);
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(calls(e)).toHaveLength(0);
+    expect(emergencyNotes(e)).toHaveLength(1);
+  });
+
+  it("E5 家属取消呼叫 / 标记已处理; 老人不能撤销沉默触发的拨号", () => {
+    const e = make();
+    raise(e);
+    run(e, 30);
+    const c = calls(e)[0];
+    expect(c.status).toBe("triggered");
+    expect(resolveEmergencyCall(e, c.id, "handled", "family")).toMatchObject({ ok: true, status: "handled", alertState: "handled" });
+    expect(alerts(e)[0].state).toBe("handled");
+    const f = make();
+    raise(f);
+    run(f, 30);
+    expect(resolveEmergencyCall(f, calls(f)[0].id, "cancel", "caregiver")).toMatchObject({ ok: true, status: "cancelled" });
+    expect(alerts(f)[0].state).toBe("escalated");
+    expect(resolveEmergencyCall(f, calls(f)[0].id, "cancel", "caregiver")).toMatchObject({ ok: false, code: "conflict" });
+    const g = make();
+    raise(g);
+    run(g, 30);
+    expect(resolveEmergencyCall(g, calls(g)[0].id, "cancel", "voice")).toMatchObject({ ok: false, code: "invalid" });
+    // 老人自己发起的呼叫可以自己撤销
+    const h = make();
+    handleVoice(h, "呼叫帮助");
+    expect(resolveEmergencyCall(h, calls(h)[0].id, "cancel", "voice")).toMatchObject({ ok: true });
+    assertSaysSafe(e);
+    assertSaysSafe(f);
+  });
+
+  it("E6 两位老人同时告警: 语音无法区分时不代为回答; 屏幕/页面按编号分别处理", () => {
+    const e = make();
+    setBand(e, "mild", "A01");
+    setBand(e, "urgent", "A02");
+    run(e, 8);
+    expect(alerts(e)).toHaveLength(2);
+    expect(handleVoice(e, "需要")).toMatchObject({ ok: false, code: "ambiguous" });
+    expect(handleVoice(e, "不需要")).toMatchObject({ ok: false, code: "ambiguous" });
+    expect(calls(e)).toHaveLength(0);
+    const a1 = alerts(e).find((a) => a.elderId === "A01")!;
+    const a2 = alerts(e).find((a) => a.elderId === "A02")!;
+    expect(respondHealth(e, a1.id, "decline_help", "screen")).toMatchObject({ ok: true, state: "declined" });
+    expect(respondHealth(e, a2.id, "need_help", "page")).toMatchObject({ ok: true, state: "escalated" });
+    expect(alerts(e).find((a) => a.id === a1.id)!.state).toBe("declined");
+    expect(calls(e)).toHaveLength(1);
+    expect(calls(e)[0]).toMatchObject({ elderId: "A02", trigger: "accepted" });
+  });
+
+  it("E7 正常数据 24 h 模拟: 0 告警 0 呼叫 0 紧急通知", () => {
+    const e = make();
+    run(e, 86_400);
+    expect(alerts(e)).toHaveLength(0);
+    expect(calls(e)).toHaveLength(0);
+    expect(emergencyNotes(e).filter((n) => n.kind.startsWith("alert_"))).toHaveLength(0);
+  });
+
+  it("E8 call120OnSilence=false: 沉默只通知家属不拨 120; 屏幕按钮与语音同等效力", () => {
+    const e = make();
+    setRules(e, { call120OnSilence: false });
+    raise(e);
+    run(e, 16);
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(calls(e)).toHaveLength(0);
+    expect(emergencyNotes(e)).toHaveLength(1);
+    const f = make();
+    const b = raise(f);
+    expect(respondHealth(f, b.id, "need_help", "screen")).toMatchObject({ ok: true });
+    expect(calls(f)[0]).toMatchObject({ trigger: "accepted", channels: ["family", "120"] });
+  });
+
+  it("E9 '不舒服' 立即通知家属但不拨 120; 老人主动说'帮我打 120'且无告警时记 120 呼叫", () => {
+    const e = make();
+    raise(e);
+    expect(handleVoice(e, "有点难受")).toMatchObject({ ok: true });
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(calls(e)).toHaveLength(0);
+    const f = make();
+    expect(handleVoice(f, "帮我打 120")).toMatchObject({ ok: true });
+    expect(calls(f)[0]).toMatchObject({ trigger: "accepted", channels: ["family", "120"] });
+    expect(handleVoice(f, "取消呼叫帮助")).toMatchObject({ ok: true });
+    expect(calls(f)[0].status).toBe("cancelled");
+  });
+
+  it("所有播报都不会被解析成关键指令(回声防线)", () => {
+    const e = make();
+    raise(e, "A01");
+    setBand(e, "urgent", "A02");
+    run(e, 8);
+    respondHealth(e, alerts(e)[0].id, "need_help", "screen");
+    respondHealth(e, alerts(e).find((a) => a.elderId === "A02")!.id, "decline_help", "screen");
+    run(e, 300);
+    resolveEmergencyCall(e, calls(e)[0].id, "cancel", "family");
+    handleVoice(e, "呼叫帮助");
+    handleVoice(e, "取消呼叫帮助");
+    expect(said(e).length).toBeGreaterThan(5);
+    assertSaysSafe(e, BROADER);
+  });
 });
 
 describe("语音意图与运动学", () => {
@@ -651,6 +847,11 @@ describe("语音意图与运动学", () => {
     ["不是", "no"], ["不对", "no"], ["是", "yes"], ["好的", "yes"], ["知道了", "yes"], ["我不好", "unwell"], ["不太好", "unwell"], ["还好", "health_ok"], ["我没事", "health_ok"],
     ["我吃了", "med_ack"], ["我没吃", "med_not_yet"], ["不想吃", "med_refuse"], ["不要拿遥控器", "cancel"], ["帮我拿一下遥控器。", "fetch"], ["拿到了", "taken"], ["今天天气怎么样", "unknown"],
     ["不是很好", "unwell"], ["不太舒服", "unwell"], ["没有不舒服", "health_ok"], ["我不难受", "health_ok"], ["没事就是有点胸痛", "unwell"], ["取消呼叫帮助", "cancel"],
+    ["需要", "need_help"], ["需要帮助", "need_help"], ["帮我打 120", "need_help"], ["拨打120", "need_help"], ["联系子女", "need_help"], ["叫救护车", "need_help"],
+    ["不需要", "decline_help"], ["不用了", "decline_help"], ["别打 120", "decline_help"], ["我自己来", "decline_help"], ["不用麻烦", "decline_help"],
+    // 机器人自己的询问 / 倒计时话术不能命中任何关键意图
+    ["A01 您好, 您的心率有点快。要不要我帮您给家里人打电话, 或者打急救电话?", "unknown"],
+    ["我没有听到您的回答。10 秒后, 我将为您呼叫家里人并拨打急救电话。您能听见吗?", "unknown"],
   ])("“%s” → %s", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
 
   it("TS 与 Python 的 IK 结果一致", () => {

@@ -27,7 +27,7 @@ export class Engine {
   }
 
   nextId(kind: keyof EngineState["seq"]): string {
-    const prefix = { task: "T", alert: "AL", notif: "N", action: "AC" }[kind];
+    const prefix = { task: "T", alert: "AL", notif: "N", action: "AC", call: "EC" }[kind];
     return `R${this.s.run}-${prefix}${String(++this.s.seq[kind]).padStart(4, "0")}`;
   }
 
@@ -43,8 +43,9 @@ export class Engine {
     this.event("say", { text, priority });
   }
 
-  screen(title: string, lines: string[] = []) {
-    this.s.robot.screen = { title, lines };
+  /** 屏幕(机器人头部屏幕 / 镜像页)。alertId 让页面上的"需要/不需要"按钮知道对应哪条告警。 */
+  screen(title: string, lines: string[] = [], alertId: string | null = null) {
+    this.s.robot.screen = { title, lines, alertId };
   }
 
   notify(n: Omit<Notification, "id" | "ts">) {

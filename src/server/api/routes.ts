@@ -5,6 +5,7 @@ import * as C from "../core/commands";
 import { BAND_MODES } from "../core/bracelet";
 import { PRIVACY_NOTICE } from "../core/config";
 import { ackAlert } from "../core/health";
+import { resolveEmergencyCall } from "../core/emergency";
 import { graspable, itemMotion, solvePlace } from "../core/kinematics";
 import { detectedItem, LAYOUT } from "../core/layout";
 import { findPath } from "../core/nav";
@@ -45,6 +46,8 @@ const rulesPatch = z.strictObject({
   renotifyAfterConfirmS: z.number().min(10).max(600), recoverySamples: z.number().int().min(1).max(10), medRemindAgainS: z.number().min(5).max(300),
   medAckTimeoutS: z.number().min(10).max(900), fetchConfirmTimeoutS: z.number().min(10).max(120), handoverTimeoutS: z.number().min(5).max(120),
   arrivalGateM: z.number().min(0.01).max(0.1), arrivalGateDeg: z.number().min(1).max(10), mild: thresholds, urgent: thresholds,
+  // 紧急联系"先问老人"的时长(秒)
+  helpCountdownS: z.number().min(0).max(120), helpReaskAfterDeclineS: z.number().min(10).max(1800), helpMaxReasks: z.number().int().min(0).max(10), call120OnSilence: z.boolean(),
 }).partial();
 
 export const routes: Route[] = [
@@ -79,6 +82,13 @@ export const routes: Route[] = [
   { method: "GET", path: "med/logs", help: "服药记录", run: async (c) => Response.json({ ok: true, items: await Q.listMedLogs(await runOf(c.query)) }) },
 
   { method: "POST", path: "health/ack", help: "{alert_id, source, then?: resume|cancel}", run: body(z.strictObject({ alert_id: z.string().max(40), source, then: z.enum(["resume", "cancel"]).default("resume") }), (v) => command((e) => ackAlert(e, v.alert_id, v.source, v.then))) },
+  { method: "POST", path: "health/respond", help: "{alert_id, answer: need_help|decline_help|ok, source?} 老人对'要不要通知家里人/打 120'的回答(屏幕/页面按钮, 与语音同等效力)", run: body(z.strictObject({ alert_id: z.string().max(40), answer: z.enum(["need_help", "decline_help", "ok"]), source: z.enum(["voice", "screen", "page"]).default("screen") }), (v) => command((e) => C.respondHealth(e, v.alert_id, v.answer, v.source))) },
+  { method: "GET", path: "emergency", help: "紧急呼叫记录(当前轮)", run: async (c) => Response.json({ ok: true, items: await Q.listEmergencyCalls(await runOf(c.query)) }) },
+  { method: "POST", path: "emergency/:id/ack", help: "{action: cancel|handled, source: family|caregiver} 家属/护理端停止呼叫或标记已处理", run: async (c) => {
+    const parsed = z.strictObject({ action: z.enum(["cancel", "handled"]), source: z.enum(["family", "caregiver"]) }).safeParse(c.body);
+    if (!parsed.success) return fail(400, "invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    return command((e) => resolveEmergencyCall(e, c.params[0], parsed.data.action, parsed.data.source));
+  } },
   { method: "GET", path: "alerts", help: "告警列表", run: async (c) => Response.json({ ok: true, items: await Q.listAlerts(await runOf(c.query)) }) },
   { method: "GET", path: "alerts/:id", help: "告警详情与处理时间线", run: async (c) => { await current(); const d = await Q.alertDetail(c.params[0]); return d ? Response.json({ ok: true, ...d }) : fail(404, "not_found", "告警不存在"); } },
   { method: "GET", path: "notifications", help: "通知卡片 (?show_names=1)", run: async (c) => {
@@ -102,6 +112,31 @@ export const routes: Route[] = [
     const limit = Math.min(Math.max(Number(c.query.get("limit")) || 200, 1), 1000);
     const items = await Q.listEvents((await current()).run, after, limit, c.query.get("type") ?? undefined);
     return Response.json({ ok: true, items, next: items.at(-1)?.id ?? after });
+  } },
+  { method: "GET", path: "events/stream", help: "SSE 实时推送: alert / emergency_call / notification / say / task 事件 (?after=<id>)", run: async (c) => {
+    const encoder = new TextEncoder();
+    const types = new Set(["alert", "emergency_call", "notification", "say", "task"]);
+    let after = Number(c.query.get("after")) || 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const push = (s: string) => { try { controller.enqueue(encoder.encode(s)); } catch { /* 客户端已断开 */ } };
+        push(": connected\n\n");
+        // 轮询事件表(所有改动都先落库), 比进程内广播简单, 也和"引擎在行锁里推进"的架构一致
+        timer = setInterval(async () => {
+          try {
+            const { state } = await withEngine(() => null);
+            const items = await Q.listEvents(state.run, after, 300);
+            for (const ev of items) {
+              if (types.has(ev.type)) push(`id: ${ev.id}\nevent: ${ev.type}\ndata: ${JSON.stringify({ id: ev.id, ts: ev.ts, type: ev.type, payload: ev.payload })}\n\n`);
+            }
+            if (items.length) after = items.at(-1)!.id;
+          } catch { /* 下一轮重试 */ }
+        }, 800);
+      },
+      cancel() { if (timer) clearInterval(timer); },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } });
   } },
   { method: "GET", path: "export/notifications.jsonl", help: "通知导出", run: async (c) => ndjson((await Q.listNotifications(await runOf(c.query))).reverse()) },
   { method: "GET", path: "export/patrol.jsonl", help: "巡检导出", run: async (c) => ndjson((await Q.listPatrolLogs(await runOf(c.query), 5000)).map(patrolJson)) },

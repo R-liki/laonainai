@@ -84,7 +84,7 @@ describe.skipIf(!BASE)("HTTP API", () => {
     await step(35);
     // 第三幕
     await post("sim/band", { mode: "urgent", device_id: "A02" });
-    await step(30);
+    await step(36); // 告警后 15 s 询问 + 10 s 拨号倒计时才升级(见 docs/项目计划.md §4)
     const notes = (await get("notifications")).items;
     expect(notes.map((n: Json) => n.kind)).toContain("med_unconfirmed");
     expect(notes.filter((n: Json) => n.level === "emergency")).toHaveLength(1);

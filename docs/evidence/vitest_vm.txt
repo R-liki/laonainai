@@ -1,17 +1,15 @@
-
+# vitest(含 HTTP + PostgreSQL 集成) 2027-01-01 20:17 本机 laonainai
  RUN  v5.1.2 /home/r/laonainai
-
- ✓ tests/fuzz.test.ts (1 test) 5223ms
+ ✓ tests/fuzz.test.ts (1 test) 3822ms
    ✓ 随机压力(第 4 轮审查) (1)
-     ✓ 150 个种子 × 1500 步, 不变量始终成立且最终可收敛 5221ms
- ↓ tests/api.test.ts (8 tests | 8 skipped)
- ✓ tests/engine.test.ts (83 tests) 406ms
-
- Test Files  2 passed | 1 skipped (3)
-      Tests  84 passed | 8 skipped (92)
-   Start at  19:01:43
-   Duration  6.54s (tests 95%, transform 3%, import 2%)
-
-    Isolate  3 workers spawned · ~185ms startup each (spawn + environment, per file)
-             at least ~371ms faster with isolate: false — reuses workers across files instead of one per file
-
+     ✓ 150 个种子 × 1500 步, 不变量始终成立且最终可收敛 3821ms
+ ✓ tests/api.test.ts (8 tests) 1881ms
+   ✓ HTTP API (8)
+     ✓ 三幕 + 中途告警打断, 数据 100% 入库 1135ms
+ ✓ tests/engine.test.ts (106 tests) 967ms
+   ✓ 紧急联系先问老人 (docs/项目计划.md §4) (10)
+     ✓ E7 正常数据 24 h 模拟: 0 告警 0 呼叫 0 紧急通知 647ms
+ Test Files  3 passed (3)
+      Tests  115 passed (115)
+   Start at  20:17:01
+   Duration  7.18s (tests 98%, import 1%, transform 1%)

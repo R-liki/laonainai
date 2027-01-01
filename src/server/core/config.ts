@@ -21,6 +21,12 @@ export const DEFAULT_RULES: Rules = {
   spo2Valid: [50, 100],
   mild: { hrHigh: 110, hrLow: 50, spo2Low: 93 },
   urgent: { hrHigh: 130, hrLow: 40, spo2Low: 90 },
+  // 紧急联系"先问老人": 先询问(ackTimeoutS); 沉默则倒计时 10 s 再联系家属并拨 120; 老人说"不需要"则不联系,
+  // 2 分钟后仍异常再问一次, 最多再问 2 次。时长可按用户确认结果调整(见 docs/项目计划.md §4)。
+  helpCountdownS: 10,
+  helpReaskAfterDeclineS: 120,
+  helpMaxReasks: 2,
+  call120OnSilence: true,
 };
 
 export const ELDER_IDS = ["A01", "A02"] as const;

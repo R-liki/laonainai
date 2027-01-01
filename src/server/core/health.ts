@@ -1,11 +1,16 @@
 // 手环健康告警状态机。状态(normal/warn/alert/device)与严重度(mild/urgent)是两个独立维度。
+// 紧急联系"先问老人"(docs/项目计划.md §4): 告警 → 询问"要不要通知家里人/打 120"
+//   需要 → 立即通知 + 呼叫; 不需要 → declined(不联系, 机器人继续任务); 我没事 → confirmed;
+//   沉默 → ackTimeoutS 后进入拨号倒计时(helpCountdownS), 仍无回应 → 通知家属 + 拨打 120。
 import type { Engine } from "./engine";
+import { describeChannels, triggerEmergencyCall } from "./emergency";
 import { describeLocation } from "./layout";
 import type { AckSource, Alert, CommandResult, DeviceIssue, Monitor, Sample, Severity } from "./types";
 
 const ISSUE_TEXT: Record<DeviceIssue, string> = { offline: "手环离线", not_worn: "手环未佩戴", invalid_data: "手环数据无效" };
 export const ELDER_SOURCES: AckSource[] = ["voice", "screen", "page"];
-const CLOSED_FOR_ROBOT = ["confirmed", "handled", "recovered", "closed"];
+// 机器人可以继续任务的状态: declined 与 confirmed 一样, 老人已明确表示不需要打扰
+const CLOSED_FOR_ROBOT = ["confirmed", "declined", "handled", "recovered", "closed"];
 
 export function classify(e: Engine, s: Sample): "normal" | Severity {
   const { mild, urgent } = e.s.rules;
@@ -127,12 +132,14 @@ export function processSample(e: Engine, sample: Sample) {
     if (alert.state === "handled") {
       e.alertChanged(alert, "signal_restored_still_abnormal", {});
       sendAlertNotice(e, alert, "warning", "手环恢复在线, 读数仍异常");
-    } else reprompt(e, alert, "signal_restored_still_abnormal");
+    } else if (alert.state === "declined") softReask(e, alert, "signal_restored_still_abnormal");
+    else reprompt(e, alert, "signal_restored_still_abnormal");
   }
   if (sustainedUrgent && alert.severity === "mild") {
     alert.severity = "urgent";
     e.alertChanged(alert, "severity_upgraded", { hr: sample.hr, spo2: sample.spo2 });
     if (alert.state === "confirmed") reprompt(e, alert, "severity_upgraded");
+    else if (alert.state === "declined") softReask(e, alert, "severity_upgraded");
     else if (alert.state === "pending_confirm") prompt(e, alert);
     else sendAlertNotice(e, alert, "emergency", "异常加重为紧急级别");
   }
@@ -158,6 +165,7 @@ function createVitalAlert(e: Engine, m: Monitor, s: Sample, severity: Severity) 
     startedAt: m.abnormalSince!, promptedAt: e.now, ackedAt: null, ackSource: null, escalatedAt: null, resolvedAt: null,
     renotified: false, nudged: false, signalLost: false, elderResponded: false, location: describeLocation(e.s.robot.x, e.s.robot.y),
     values: { items: abnormalItems(e, s), hr: s.hr, spo2: s.spo2, peakHr: m.peakHr, minSpo2: m.minSpo2, durationS: Math.round((e.now - m.abnormalSince!) / 1000) },
+    helpPhase: "ask", countdownEndsAt: null, declines: 0, reasks: 0, emergencyCallId: null,
   };
   e.s.alerts[alert.id] = alert;
   m.activeAlertId = alert.id;
@@ -167,11 +175,13 @@ function createVitalAlert(e: Engine, m: Monitor, s: Sample, severity: Severity) 
   ensureEmergencyTask(e, alert);
 }
 
+// 询问话术里刻意不出现触发词(需要/不需要/通知家里人/联系家里人/还好/120 前的"打"), 否则麦克风会把机器人自己的话
+// 识别成老人的回答(tests: "所有播报都不会被解析成关键指令")。回答提示走屏幕(屏幕不发声, 不会被当成回声)。
 function prompt(e: Engine, a: Alert) {
   const what = a.values.items.join("、") || "读数异常";
   const spoken = a.values.items.includes("心率偏快") ? "您的心率有点快" : a.values.items.includes("心率偏慢") ? "您的心率有点慢" : "您的血氧有点低";
-  e.say(`${a.elderId} 您好, ${spoken}, 现在感觉怎么样?`, "urgent");
-  e.screen(`健康提醒 ${a.elderId}`, [what, `心率 ${a.values.hr ?? "-"} 次/分 · 血氧 ${a.values.spo2 ?? "-"}%`, "请确认: 我没事 / 不舒服"]);
+  e.say(`${a.elderId} 您好, ${spoken}。要不要我帮您给家里人打电话, 或者打急救电话?`, "urgent");
+  e.screen(`健康提醒 ${a.elderId}`, [what, `心率 ${a.values.hr ?? "-"} 次/分 · 血氧 ${a.values.spo2 ?? "-"}%`, "请回答: 需要 / 不需要 / 我没事"], a.id);
   e.alertChanged(a, "reminded", {});
 }
 
@@ -183,16 +193,28 @@ function reprompt(e: Engine, a: Alert, reason: string) {
   a.renotified = false;
   a.nudged = false;
   a.elderResponded = false;
+  a.helpPhase = "ask";
+  a.countdownEndsAt = null;
   e.alertChanged(a, "reprompted", { reason });
   prompt(e, a);
   ensureEmergencyTask(e, a);
+}
+
+/** 沉默满 ackTimeoutS: 先倒计时 helpCountdownS 再拨号, 倒计时期间说"不需要"仍可取消。 */
+function startCountdown(e: Engine, a: Alert) {
+  const r = e.s.rules;
+  a.helpPhase = "countdown";
+  a.countdownEndsAt = e.now + r.helpCountdownS * 1000;
+  e.alertChanged(a, "countdown_started", { seconds: r.helpCountdownS, call120: r.call120OnSilence });
+  e.say(`我没有听到您的回答。${r.helpCountdownS} 秒后, 我将为您呼叫家里人${r.call120OnSilence ? "并拨打急救电话" : ""}。您能听见吗?`, "urgent");
+  e.screen(`即将联系家里人 ${a.elderId}`, [a.values.items.join("、"), `${r.helpCountdownS} 秒后${r.call120OnSilence ? "拨打 120" : "通知家属"}`, "说\"不需要\"或按【不需要】可取消"], a.id);
 }
 
 export function ensureEmergencyTask(e: Engine, a: Alert) {
   if (!Object.values(e.s.tasks).some((t) => t.kind === "emergency" && t.data.alertId === a.id)) e.createTask("emergency", { alertId: a.id });
 }
 
-export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" | "emergency", title: string) {
+export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" | "emergency", title: string, extra: Record<string, unknown> = {}) {
   const help = a.type === "call_help";
   const who = a.elderId ?? "未指定";
   e.notify({
@@ -204,6 +226,7 @@ export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" |
       currentValue: help ? null : { hr: a.values.hr, spo2: a.values.spo2 }, durationS: a.values.durationS,
       occurredAt: new Date(a.startedAt).toISOString(), robotLocation: a.location,
       confirmStatus: a.ackedAt ? "confirmed" : "unconfirmed", processing: a.state, severity: a.severity,
+      ...extra,
     },
   });
 }
@@ -211,10 +234,19 @@ export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" |
 export function escalate(e: Engine, a: Alert, reason: string) {
   a.state = "escalated";
   a.escalatedAt = e.now;
+  a.helpPhase = null;
+  a.countdownEndsAt = null;
   a.values.durationS = Math.round((e.now - a.startedAt) / 1000);
   e.alertChanged(a, "escalated", { reason });
-  sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : "健康异常未确认");
-  e.say("我已经通知家属和护理端。", "urgent");
+  // 紧急呼叫只在"老人明确需要"或"沉默超时(且开启了拨号)"时触发; 老人表示不舒服 / 确认后仍异常只通知家属
+  let call: ReturnType<typeof triggerEmergencyCall> | null = null;
+  if (reason === "elder_requested") call = triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
+  else if (reason === "no_response" && e.s.rules.call120OnSilence && a.type === "vital_abnormal") call = triggerEmergencyCall(e, a, "silent", ["family", "120"], "老人未回应");
+  sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : reason === "elder_requested" ? "老人要求联系家属并拨打 120" : "健康异常未确认", call ? { emergencyCallId: call.id, channels: call.channels, callTrigger: call.trigger } : {});
+  if (call) {
+    e.screen(`已通知家里人 · 正在拨打 120`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
+    e.say(call.trigger === "accepted" ? "好的, 正在为您呼叫家里人和拨打急救电话。" : "已为您呼叫家里人, 正在为您拨打急救电话。", "urgent");
+  } else e.say("我已经通知家属和护理端。", "urgent");
 }
 
 export function closeAlert(e: Engine, a: Alert, how: "recovered" | "closed", note = "") {
@@ -242,8 +274,10 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
   if (!a) return { ok: false, code: "not_found", message: "没有这条未结束的告警" };
   if (ELDER_SOURCES.includes(source)) {
     if (a.type === "call_help") return { ok: false, code: "conflict", message: "呼叫帮助需护理端处理, 或由老人说'取消呼叫'" };
-    if (a.state === "pending_confirm") {
+    if (a.state === "pending_confirm" || a.state === "declined") {
       a.state = "confirmed";
+      a.helpPhase = null;
+      a.countdownEndsAt = null;
       a.ackedAt = e.now;
       a.ackSource = source;
       e.alertChanged(a, "confirmed", { source });
@@ -268,7 +302,7 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
   return { ok: true, message: "已记录", alertId, state: a.state };
 }
 
-export function raiseHelp(e: Engine, elderId: string | null, note: string): CommandResult {
+export function raiseHelp(e: Engine, elderId: string | null, note: string, call120 = false): CommandResult {
   const open = Object.values(e.s.alerts).find((a) => a.type === "call_help" && a.elderId === elderId);
   if (open) {
     e.say("已经通知过家属和护理端了。", "urgent");
@@ -279,13 +313,60 @@ export function raiseHelp(e: Engine, elderId: string | null, note: string): Comm
     startedAt: e.now, promptedAt: e.now, ackedAt: null, ackSource: null, escalatedAt: e.now, resolvedAt: null,
     renotified: false, nudged: false, signalLost: false, elderResponded: false, location: describeLocation(e.s.robot.x, e.s.robot.y),
     values: { items: ["呼叫帮助"], hr: null, spo2: null, peakHr: null, minSpo2: null, durationS: 0 },
+    helpPhase: null, countdownEndsAt: null, declines: 0, reasks: 0, emergencyCallId: null,
   };
   e.s.alerts[a.id] = a;
   e.alertChanged(a, "created", { note });
   sendAlertNotice(e, a, "emergency", "呼叫帮助");
+  // 老人主动呼叫 = 明确需要帮助: 记一条呼叫记录(默认只通知家属; 明确要求打 120 的才含 120)
+  triggerEmergencyCall(e, a, "accepted", call120 ? ["family", "120"] : ["family"], note);
   e.say("好的, 已经帮您通知家属和护理端。", "urgent");
   ensureEmergencyTask(e, a);
   return { ok: true, message: "已通知家属/护理端", alertId: a.id };
+}
+
+/** 老人对"要不要通知家里人 / 打急救电话"的回答。语音、屏幕、页面按钮同等效力。 */
+export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "decline_help" | "ok", source: AckSource): CommandResult {
+  const a = e.s.alerts[alertId];
+  if (!a) return { ok: false, code: "not_found", message: "没有这条未结束的告警" };
+  if (a.type === "call_help") return { ok: false, code: "conflict", message: "呼叫帮助已通知家属, 如需取消请说'取消呼叫'或由家属处理" };
+  if (answer === "ok") return ackAlert(e, alertId, source);
+  if (answer === "need_help") {
+    if (a.state === "escalated") {
+      if (!a.emergencyCallId || e.s.emergencyCalls[a.emergencyCallId]?.status !== "triggered") {
+        triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
+        e.say("好的, 正在为您联系家里人和拨打急救电话。", "urgent");
+      } else e.say("已经在联系了, 请稍等。", "urgent");
+      return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state };
+    }
+    if (a.state !== "pending_confirm" && a.state !== "declined") return { ok: false, code: "conflict", message: `告警当前状态为 ${a.state}, 不能再回答` };
+    a.elderResponded = true;
+    a.ackedAt = e.now;
+    a.ackSource = source;
+    escalate(e, a, "elder_requested");
+    return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state, callId: a.emergencyCallId };
+  }
+  // decline_help: 老人说"不需要" —— 不联系任何人, 不拨 120, 机器人继续任务
+  if (a.state !== "pending_confirm") return { ok: false, code: "conflict", message: a.state === "declined" ? "已记录您不需要" : `告警当前状态为 ${a.state}, 家属已收到通知, 如需取消请联系家属` };
+  const wasCountdown = a.helpPhase === "countdown";
+  a.state = "declined";
+  a.helpPhase = null;
+  a.countdownEndsAt = null;
+  a.declines++;
+  a.ackedAt = e.now;
+  a.ackSource = source;
+  a.elderResponded = true;
+  e.alertChanged(a, "declined", { source, declines: a.declines, cancelledCountdown: wasCountdown });
+  e.say("好的, 我不会通知任何人, 会继续留意您的读数。有需要随时告诉我。");
+  e.screen(`已记录: ${a.elderId} 暂不需要帮助`, [a.values.items.join("、"), "我会继续留意读数"], a.id);
+  return { ok: true, message: "已记录: 不需要, 未联系家属, 未拨 120", alertId, state: a.state, declines: a.declines, cancelledCountdown: wasCountdown };
+}
+
+/** 再问一次(老人说过不需要之后读数仍异常)。再问是"软"的: 不回应就回到 declined, 绝不联系。 */
+function softReask(e: Engine, a: Alert, reason: string) {
+  a.reasks++;
+  reprompt(e, a, reason);
+  e.alertChanged(a, "soft_reask", { reason, declines: a.declines, reasks: a.reasks });
 }
 
 export const robotCanContinue = (a: Alert | undefined) => !a || a.elderResponded || CLOSED_FOR_ROBOT.includes(a.state);
@@ -293,13 +374,34 @@ export const robotCanContinue = (a: Alert | undefined) => !a || a.elderResponded
 /** 未确认超时升级(每个时间步检查, 不依赖新样本, 掉线时也生效)。 */
 export function tickAlerts(e: Engine) {
   for (const a of Object.values(e.s.alerts)) {
-    if (a.state !== "pending_confirm") continue;
-    const waited = e.now - a.promptedAt;
-    if (waited >= e.s.rules.ackTimeoutS * 1000) escalate(e, a, "no_response");
-    else if (!a.nudged && waited >= (e.s.rules.ackTimeoutS * 1000) / 2) {
-      a.nudged = true; // 可能只是没听见: 超时过半再问一次, 不改变升级时间
-      e.say(`${a.elderId} 您能听见吗? 请告诉我您现在的感觉。`, "urgent");
-      e.alertChanged(a, "reminded", { nudge: true });
+    const r = e.s.rules;
+    if (a.state === "pending_confirm") {
+      const waited = e.now - a.promptedAt;
+      if (a.helpPhase === "countdown") {
+        // 拨号倒计时: 到点仍无回应 -> 通知家属 + 拨 120(或仅通知家属)
+        if (a.countdownEndsAt != null && e.now >= a.countdownEndsAt) escalate(e, a, "no_response");
+        continue;
+      }
+      if (waited >= r.ackTimeoutS * 1000) {
+        if (a.declines > 0) {
+          // 老人之前已说"不需要": 再问不回应就回到 declined, 不联系(以此刻起算下次再问间隔)
+          a.state = "declined";
+          a.helpPhase = null;
+          a.countdownEndsAt = null;
+          a.ackedAt = e.now;
+          e.alertChanged(a, "declined", { reason: "no_response_to_reask", declines: a.declines });
+        } else if (r.call120OnSilence && a.type === "vital_abnormal") startCountdown(e, a);
+        else escalate(e, a, "no_response");
+      } else if (!a.nudged && waited >= (r.ackTimeoutS * 1000) / 2) {
+        a.nudged = true; // 可能只是没听见: 超时过半再问一次, 不改变升级时间
+        e.say(`${a.elderId} 您能听见吗? 请告诉我您现在的感觉。`, "urgent");
+        e.alertChanged(a, "reminded", { nudge: true });
+      }
+    } else if (a.state === "declined" && a.type === "vital_abnormal") {
+      // 说"不需要"之后读数仍异常: 隔一段时间再问一次(最多 helpMaxReasks 次); 再问仍不回应/仍不需要 -> 不联系
+      const m = a.deviceId ? e.s.monitors[a.deviceId] : null;
+      const stillAbnormal = !!m && m.abnormalCount > 0 && m.deviceIssue == null;
+      if (stillAbnormal && a.reasks < r.helpMaxReasks && e.now - (a.ackedAt ?? 0) >= r.helpReaskAfterDeclineS * 1000) softReask(e, a, "still_abnormal_after_decline");
     }
   }
 }

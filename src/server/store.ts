@@ -58,11 +58,16 @@ async function persist(tx: Tx, run: number, fx: Effect[]) {
   if (te.length) await tx.insert(T.taskEvents).values(te.map((f) => ({ taskId: f.taskId, run, ts: new Date(f.ts), event: f.event, detail: f.detail })));
 
   for (const { alert: a } of latest(of("alert"), (f) => f.alert.id)) {
-    const row = { alertId: a.id, run, elderId: a.elderId, deviceId: a.deviceId, type: a.type, level: a.severity, state: a.state, startedAt: new Date(a.startedAt), ackedAt: date(a.ackedAt), ackSource: a.ackSource, escalatedAt: date(a.escalatedAt), resolvedAt: date(a.resolvedAt), values: { ...a.values, location: a.location, signalLost: a.signalLost, elderResponded: a.elderResponded } };
+    const row = { alertId: a.id, run, elderId: a.elderId, deviceId: a.deviceId, type: a.type, level: a.severity, state: a.state, startedAt: new Date(a.startedAt), ackedAt: date(a.ackedAt), ackSource: a.ackSource, escalatedAt: date(a.escalatedAt), resolvedAt: date(a.resolvedAt), values: { ...a.values, location: a.location, signalLost: a.signalLost, elderResponded: a.elderResponded, helpPhase: a.helpPhase, countdownEndsAt: a.countdownEndsAt, declines: a.declines, reasks: a.reasks, emergencyCallId: a.emergencyCallId } };
     await tx.insert(T.alerts).values(row).onConflictDoUpdate({ target: T.alerts.alertId, set: row });
   }
   const ae = of("alertEvent");
   if (ae.length) await tx.insert(T.alertEvents).values(ae.map((f) => ({ alertId: f.alertId, run, ts: new Date(f.ts), event: f.event, detail: f.detail })));
+
+  for (const { call } of latest(of("emergencyCall"), (f) => f.call.id)) {
+    const row = { callId: call.id, run, alertId: call.alertId, elderId: call.elderId, deviceId: call.deviceId, trigger: call.trigger, channels: call.channels, status: call.status, createdAt: new Date(call.createdAt), resolvedAt: date(call.resolvedAt), resolvedBy: call.resolvedBy, note: call.note };
+    await tx.insert(T.emergencyCalls).values(row).onConflictDoUpdate({ target: T.emergencyCalls.callId, set: row });
+  }
 
   const vit = of("vital");
   if (vit.length) await tx.insert(T.vitals).values(vit.map(({ sample: s, level }) => ({ run, ts: new Date(s.ts), deviceId: s.deviceId, hr: s.hr, spo2: s.spo2, battery: s.battery, linkState: s.link, wearing: s.wearing, level })));
@@ -158,7 +163,7 @@ export async function resetAll(opts: { keepHistory: boolean; clock: "realtime" |
     const prev = await lockState(tx);
     if (!opts.keepHistory) {
       // 不 restart identity: events.id 必须单调递增, 否则 ?after= 增量订阅方会漏事件
-      await tx.execute(sql`truncate table ${T.events}, ${T.vitals}, ${T.alerts}, ${T.alertEvents}, ${T.medLogs}, ${T.tasks}, ${T.taskEvents}, ${T.notifications}, ${T.patrolLogs}, ${T.patrolReports}`);
+      await tx.execute(sql`truncate table ${T.events}, ${T.vitals}, ${T.alerts}, ${T.alertEvents}, ${T.medLogs}, ${T.tasks}, ${T.taskEvents}, ${T.notifications}, ${T.patrolLogs}, ${T.patrolReports}, ${T.emergencyCalls}`);
     }
     await tx.delete(T.medSchedules);
     const state = initialState(prev.run + 1, opts.clock, Date.now());

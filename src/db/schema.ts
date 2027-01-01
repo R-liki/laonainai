@@ -156,3 +156,19 @@ export const patrolReports = pgTable("patrol_reports", {
   createdAt: ts("created_at").notNull(),
   report: jsonb("report").notNull(),
 });
+
+// 紧急呼叫记录(docs/项目计划.md §4): 第一版为仿真, 生成记录即视为"已拨出"
+export const emergencyCalls = pgTable("emergency_calls", {
+  callId: text("call_id").primaryKey(),
+  run: integer("run").notNull(),
+  alertId: text("alert_id"),
+  elderId: text("elder_id"),
+  deviceId: text("device_id"),
+  trigger: text("trigger").notNull(), // accepted 老人同意 / silent 沉默超时 / caregiver 护理端代为拨打
+  channels: jsonb("channels").$type<("family" | "120")[]>().notNull(),
+  status: text("status").notNull(), // triggered / cancelled / handled
+  createdAt: ts("created_at").notNull(),
+  resolvedAt: ts("resolved_at"),
+  resolvedBy: text("resolved_by"),
+  note: text("note").notNull().default(""),
+}, (t) => [index("emergency_calls_alert_idx").on(t.alertId)]);

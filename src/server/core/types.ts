@@ -1,7 +1,8 @@
 // 引擎状态与副作用类型。时间一律为毫秒时间戳(仿真时钟)。
 export type Severity = "mild" | "urgent";
 export type AlertType = "vital_abnormal" | "call_help";
-export type AlertState = "pending_confirm" | "confirmed" | "escalated" | "handled" | "recovered" | "closed";
+// declined = 老人明确说"不需要": 不联系任何人, 机器人继续任务, 读数仍异常时隔一段时间再问(最多 helpMaxReasks 次)
+export type AlertState = "pending_confirm" | "confirmed" | "declined" | "escalated" | "handled" | "recovered" | "closed";
 export type DeviceIssue = "offline" | "not_worn" | "invalid_data";
 export type BandMode =
   | "normal" | "mild" | "urgent" | "brady" | "low_spo2" | "critical_spo2"
@@ -31,6 +32,11 @@ export interface Rules {
   spo2Valid: [number, number];
   mild: { hrHigh: number; hrLow: number; spo2Low: number };
   urgent: { hrHigh: number; hrLow: number; spo2Low: number };
+  // 紧急联系"先问老人": 沉默满 ackTimeoutS 后先倒计时 helpCountdownS 再拨号; 老人说"不需要"后仍异常隔 helpReaskAfterDeclineS 再问, 最多 helpMaxReasks 次
+  helpCountdownS: number;
+  helpReaskAfterDeclineS: number;
+  helpMaxReasks: number;
+  call120OnSilence: boolean; // false = 沉默时只通知家属, 不拨 120
 }
 
 export interface Sample {
@@ -88,6 +94,27 @@ export interface Alert {
   elderResponded: boolean;
   location: string;
   values: { items: string[]; hr: number | null; spo2: number | null; peakHr: number | null; minSpo2: number | null; durationS: number };
+  // 紧急联系"先问老人": ask = 等待回答; countdown = 沉默超时后的拨号倒计时(说"不需要"仍可取消)
+  helpPhase: "ask" | "countdown" | null;
+  countdownEndsAt: number | null;
+  declines: number; // 老人说"不需要"的次数
+  reasks: number; // 说"不需要"之后再问的次数(上限 helpMaxReasks)
+  emergencyCallId: string | null;
+}
+
+/** 紧急呼叫记录(仿真: 生成记录即视为"已拨出"; 真实线路走 EmergencyCallProvider, 见 docs/项目计划.md)。 */
+export interface EmergencyCall {
+  id: string;
+  alertId: string | null;
+  elderId: string | null;
+  deviceId: string | null;
+  trigger: "accepted" | "silent" | "caregiver"; // 老人同意 / 沉默超时 / 护理端代为拨打
+  channels: ("family" | "120")[];
+  status: "triggered" | "cancelled" | "handled";
+  createdAt: number;
+  resolvedAt: number | null;
+  resolvedBy: AckSource | null;
+  note: string;
 }
 
 export interface Task {
@@ -195,7 +222,7 @@ export interface Robot {
   battery: number;
   estop: boolean;
   lowBatteryNotified: boolean;
-  screen: { title: string; lines: string[] };
+  screen: { title: string; lines: string[]; alertId: string | null };
   light: "blue" | "green" | "amber" | "red";
   action: RobotAction | null;
   navMode: "sim" | "external";
@@ -232,19 +259,20 @@ export interface PersonState {
   ts: number;
 }
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 export interface EngineState {
   schema: number;
   run: number;
   clock: { mode: "realtime" | "manual"; now: number; wall: number };
   rng: number;
-  seq: { task: number; alert: number; notif: number; action: number };
+  seq: { task: number; alert: number; notif: number; action: number; call: number };
   rules: Rules;
   robot: Robot;
   bracelets: Record<string, Bracelet>;
   monitors: Record<string, Monitor>;
   alerts: Record<string, Alert>; // 仅未结束的告警
+  emergencyCalls: Record<string, EmergencyCall>; // 本轮的紧急呼叫记录(含已取消/已处理)
   tasks: Record<string, Task>; // 仅未结束的任务
   activeTaskId: string | null;
   faults: Faults;
@@ -311,6 +339,7 @@ export type Effect =
   | { t: "taskEvent"; ts: number; taskId: string; event: string; detail: Record<string, unknown> }
   | { t: "alert"; alert: Alert }
   | { t: "alertEvent"; ts: number; alertId: string; event: string; detail: Record<string, unknown> }
+  | { t: "emergencyCall"; call: EmergencyCall }
   | { t: "vital"; sample: Sample; level: string }
   | { t: "notification"; n: Notification }
   | { t: "notificationStatus"; relatedId: string; status: "handled" }

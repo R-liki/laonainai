@@ -1,0 +1,15 @@
+# 紧急联系先问老人 · 场景记录(后端引擎, 手动时钟)
+
+日期: 2027-01-01 20:14  通过 9/9
+
+| # | 场景 | 结果 | 记录 |
+|---|---|---|---|
+| 1 | 老人说"需要" → 立即通知家属 + 呼叫(含 120) | PASS | 通知 1 条, 呼叫 1 条(accepted), 响应时延 0 ms (仿真时钟) |
+| 2 | 老人说"不需要" → 零通知零呼叫, 机器人继续任务; 2 分钟后再问最多 2 次 | PASS | 恢复任务 True, 紧急通知 0 条, 呼叫 0 条, 再问 2 次, 最终 declined |
+| 3a | 沉默 → 询问 15 s + 倒计时 10 s → 通知家属 + 拨 120 | PASS | 询问阶段紧急通知 0/呼叫 0; 异常开始→倒计时 20 s(含连续异常确认约 5 s + 询问 15 s), 倒计时→升级 10 s; 呼叫 trigger silent |
+| 3b | 倒计时期间说"不需要" → 取消拨号, 不联系 | PASS | 状态 declined, 呼叫 0 条, 紧急通知 0 条 |
+| 4 | 老人说"我没事" → confirmed, 不升级 | PASS | 状态 confirmed → confirmed, 呼叫 0 条, 紧急通知 0 条 |
+| 5a | 家属停止呼叫 → 呼叫 cancelled, 告警仍待处理; 重复处理被拒 | PASS | 呼叫 cancelled, 告警 escalated, 二次处理 ok=False |
+| 5b | 家属标记已处理 → 呼叫 handled, 告警 handled | PASS | 呼叫 handled, 告警 handled |
+| 6 | 两位老人同时告警: 语音不代答(ambiguous); 屏幕/页面按编号处理 | PASS | 语音 需要 ok=False(ambiguous), 不需要 ok=False(ambiguous); A01=declined, A02=escalated, 呼叫 1 条(A02) |
+| 7 | 正常数据 24 h 模拟: 0 告警 0 呼叫 0 紧急通知(误拨 0 次) | PASS | 告警 0, 呼叫 0, 紧急通知 0 |
