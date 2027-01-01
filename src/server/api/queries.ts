@@ -6,10 +6,7 @@ import { DISCLAIMER } from "../core/config";
 import { describeLocation } from "../core/layout";
 import type { EngineState, PatrolReport } from "../core/types";
 
-export async function identityMap(): Promise<Record<string, string>> {
-  const rows = await db.select().from(T.elderIdentity);
-  return Object.fromEntries(rows.map((r) => [r.elderId, r.displayName]));
-}
+// 编号 ↔ 称呼 的映射(identity schema, 加密)在 src/server/identity.ts 里读写, 路由按角色决定是否取用。
 
 export function stateView(s: EngineState, names: Record<string, string> | null) {
   const tasks = Object.values(s.tasks).sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt);

@@ -16,11 +16,15 @@ import { evaluateStrategy, graspContext } from "../core/llm/grasp_planner";
 import type { BandMode, CommandResult, EngineState } from "../core/types";
 import { getLlm } from "../llm/service";
 import type { Engine } from "../core/engine";
+import { IdentityKeyError } from "../core/identity-crypto";
+import { deleteIdentity, identityItems, identityKeySource, identityMap, privacyStatus, putIdentity } from "../identity";
 import { patrolJson, resetAll, withEngine } from "../store";
 import * as Q from "./queries";
+import { atLeast, capabilitiesOf, forbiddenMessage, LEVEL, tokensConfigured, type Access, type Role } from "./roles";
 
-export interface Ctx { params: string[]; query: URLSearchParams; body: unknown }
-export interface Route { method: "GET" | "POST" | "PATCH" | "PUT"; path: string; help: string; run: (c: Ctx) => Promise<Response> }
+// role: 该接口的最低角色(省略 = family, 强制模式下匿名 401; "public" = 不看令牌)。dispatch 统一校验。
+export interface Ctx { params: string[]; query: URLSearchParams; body: unknown; role: Role }
+export interface Route { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; path: string; help: string; role?: Access; run: (c: Ctx) => Promise<Response> }
 
 const STATUS: Record<string, number> = { echo: 409, invalid: 400, privacy: 400, not_found: 404, conflict: 409, stale: 409, ambiguous: 409, unsupported: 422, unknown_intent: 422, llm_disabled: 409 };
 export const send = (r: CommandResult) => Response.json(r, { status: r.ok ? 200 : (STATUS[r.code ?? ""] ?? 400) });
@@ -43,17 +47,26 @@ const applyGraspPlan = (e: Engine) => {
   const t = e.activeTask();
   if (t?.kind !== "fetch" || t.phase !== "confirm") return;
   const r = getLlm().take(t.id);
-  C.setGraspStrategy(e, t.id, r.resolved ? r.strategy : null, r.resolved ? undefined : "llm_timeout");
+  C.setGraspStrategy(e, t.id, r.resolved ? r.strategy : null, r.resolved ? r.reason : "llm_timeout"); // llm_invalid_output / llm_error(请求失败) / llm_timeout(没算完)
 };
 
 /** zod 校验后再执行; 字段错误返回 ok:false + 原因。 */
-function body<S extends z.ZodType>(schema: S, fn: (v: z.output<S>) => Promise<Response>) {
+function body<S extends z.ZodType>(schema: S, fn: (v: z.output<S>, c: Ctx) => Promise<Response>) {
   return (c: Ctx) => {
     const parsed = schema.safeParse(c.body);
     if (!parsed.success) return Promise.resolve(fail(400, "invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ")));
-    return fn(parsed.data);
+    return fn(parsed.data, c);
   };
 }
+/** 身份映射接口: 密钥不可用(环境变量格式不对 / 密钥文件损坏)时把原因回给管理员; 其它错误照常交给 dispatch。 */
+const keyErrors = async (fn: () => Promise<Response>): Promise<Response> => {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof IdentityKeyError) return fail(500, "identity_key_unavailable", err.message);
+    throw err;
+  }
+};
 
 const elderId = z.enum(["A01", "A02"]);
 const source = z.enum(["voice", "screen", "page", "family", "caregiver"]);
@@ -70,17 +83,21 @@ const rulesPatch = z.strictObject({
 }).partial();
 
 export const routes: Route[] = [
-  { method: "GET", path: "privacy", help: "首次使用隐私说明", run: async () => Response.json({ ok: true, notice: PRIVACY_NOTICE }) },
-  { method: "GET", path: "state", help: "机器人/老人/任务/告警总览 (?show_names=1)", run: async (c) => Response.json(Q.stateView(await current(), c.query.get("show_names") === "1" ? await Q.identityMap() : null)) },
+  { method: "GET", path: "privacy", role: "public", help: "首次使用隐私说明", run: async () => Response.json({ ok: true, notice: PRIVACY_NOTICE, ...(await privacyStatus()), roles_enforced: tokensConfigured() }) },
+  { method: "GET", path: "whoami", role: "public", help: "当前请求的角色与能力(演示模式: 匿名即 admin)", run: async (c) => Response.json({ ok: true, enforced: tokensConfigured(), role: c.role, level: LEVEL[c.role], capabilities: capabilitiesOf(c.role) }) },
+  { method: "GET", path: "state", help: "机器人/老人/任务/告警总览 (?show_names=1)", run: async (c) => Response.json(Q.stateView(await current(), c.query.get("show_names") === "1" && atLeast(c.role, "family") ? await identityMap() : null)) },
   { method: "GET", path: "layout", help: "户型、航点、物品、巡检路径预览", run: async () => Response.json({ ok: true, ...LAYOUT, routePreview: ["P0", ...LAYOUT.patrolRoute].slice(0, -1).map((from, i) => { const p = (id: string) => LAYOUT.waypoints.find((w) => w.id === id)!.pose as unknown as [number, number]; return { from, to: LAYOUT.patrolRoute[i], path: findPath([p(from)[0], p(from)[1]], [p(LAYOUT.patrolRoute[i])[0], p(LAYOUT.patrolRoute[i])[1]]) }; }) }) },
   { method: "GET", path: "config", help: "演示参数与服药计划", run: async () => { const s = await current(); return Response.json({ ok: true, rules: s.rules, schedules: s.schedules }); } },
-  { method: "PATCH", path: "config", help: "修改演示参数(部分字段)", run: body(rulesPatch, (v) => command((e) => C.setRules(e, v))) },
-  { method: "POST", path: "config/reset", help: "恢复默认参数", run: () => command((e) => C.resetRules(e)) },
+  { method: "PATCH", path: "config", role: "admin", help: "修改演示参数(部分字段)", run: body(rulesPatch, (v) => command((e) => C.setRules(e, v))) },
+  { method: "POST", path: "config/reset", role: "admin", help: "恢复默认参数", run: () => command((e) => C.resetRules(e)) },
 
   { method: "POST", path: "voice", help: "{text} 模拟 ASR 文本注入(LLM 开启时先做 LLM 意图, 失败回退规则; 规则认不出且开启陪伴对话时转聊天)", run: body(z.strictObject({ text: z.string().trim().min(1).max(100) }), async (v) => {
     const llm = getLlm();
     // LLM 关闭(默认): 与以前完全一样, 规则意图
     if (!llm.enabled) return send((await withEngine((e) => C.handleVoice(e, v.text))).result);
+    // 回声检查先于 LLM 调用: 机器人自己的播报不值得花一次模型请求, 也不该进陪伴对话
+    const echo = await withEngine((e) => C.voiceEchoResult(e, v.text));
+    if (echo.result) return send(echo.result);
     const plan = await llm.intent(v.text);
     if (plan.intent === "yes") await llm.settle(800); // 回答"是" = 开始抓取: 后台的抓取策略最多等一小会儿
     if (plan.intent === "unknown" && llm.settings.chat) {
@@ -101,11 +118,16 @@ export const routes: Route[] = [
     return send((await withEngine((e) => C.applyChat(e, v.text, out))).result);
   }) },
   { method: "GET", path: "llm", help: "LLM 状态: 是否启用 / 模式 / 模型(不含密钥)", run: async () => Response.json(getLlm().status()) },
-  { method: "POST", path: "llm", help: "{mode: off|env|mock} 运行期切换(重启后恢复为 .env 的设置)", run: body(z.strictObject({ mode: z.enum(["off", "env", "mock"]) }), async (v) => Response.json(getLlm().setMode(v.mode))) },
-  { method: "POST", path: "llm/mock", help: "给 mock 客户端排脚本 {kind?: intent|chat|grasp, response, times?}; 空 body = 清空", run: body(z.strictObject({ kind: z.enum(["intent", "chat", "grasp"]).optional(), response: z.string().min(1).max(1000).optional(), times: z.number().int().min(1).max(10).optional() }), async (v) =>
+  { method: "POST", path: "llm", role: "admin", help: "{mode: off|env|mock} 运行期切换(重启后恢复为 .env 的设置)", run: body(z.strictObject({ mode: z.enum(["off", "env", "mock"]) }), async (v) => Response.json(getLlm().setMode(v.mode))) },
+  { method: "POST", path: "llm/mock", role: "admin", help: "给 mock 客户端排脚本 {kind?: intent|chat|grasp, response, times?}; 空 body = 清空", run: body(z.strictObject({ kind: z.enum(["intent", "chat", "grasp"]).optional(), response: z.string().min(1).max(1000).optional(), times: z.number().int().min(1).max(10).optional() }), async (v) =>
     Response.json(v.response === undefined ? getLlm().clearMock() : getLlm().scriptMock({ kind: v.kind, response: v.response, times: v.times }))) },
-  { method: "POST", path: "task", help: "{action: start_patrol|start_fetch|return_home|cancel|reset}", run: body(z.strictObject({ action: z.enum(["start_patrol", "start_fetch", "return_home", "cancel", "reset"]), item: z.string().max(30).optional(), laps: z.number().int().min(1).max(10).optional(), task_id: z.string().max(40).optional() }), async (v) => {
-    if (v.action === "reset") { const s = await resetAll({ keepHistory: false, clock: "realtime" }); return send({ ok: true, message: "已重置", run: s.run }); }
+  { method: "POST", path: "task", help: "{action: start_patrol|start_fetch|return_home|cancel|reset(管理员)}", run: body(z.strictObject({ action: z.enum(["start_patrol", "start_fetch", "return_home", "cancel", "reset"]), item: z.string().max(30).optional(), laps: z.number().int().min(1).max(10).optional(), task_id: z.string().max(40).optional() }), async (v, c) => {
+    if (v.action === "reset") {
+      // 与 POST /api/reset 等价(清空全部业务数据): 强制模式下同样只允许管理员
+      if (tokensConfigured() && !atLeast(c.role, "admin")) return fail(403, "forbidden", forbiddenMessage({ role: "admin" }, c.role));
+      const s = await resetAll({ keepHistory: false, clock: "realtime" });
+      return send({ ok: true, message: "已重置", run: s.run });
+    }
     const action = v.action;
     return command((e) => C.taskCommand(e, { action, item: v.item, laps: v.laps, taskId: v.task_id }));
   }) },
@@ -118,7 +140,7 @@ export const routes: Route[] = [
 
   { method: "POST", path: "med/trigger", help: "{elder_id} 手动触发服药提醒", run: body(z.strictObject({ elder_id: elderId, schedule_id: z.string().max(40).optional() }), (v) => command((e) => C.triggerMed(e, v.elder_id, v.schedule_id))) },
   { method: "POST", path: "med/ack", help: "{task_id?, source, response?: taken|refused}", run: body(z.strictObject({ task_id: z.string().max(40).optional(), source, response: z.enum(["taken", "refused"]).default("taken") }), (v) => command((e) => ackMed(e, v.task_id ?? null, v.response, v.source))) },
-  { method: "PUT", path: "med/schedules", help: "新增/修改服药计划", run: body(z.strictObject({ id: z.string().regex(/^[\w-]{1,40}$/), elder_id: elderId, time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), med_name: z.string().min(1).max(30), slot: z.string().max(10), color: z.string().max(10), waypoint_id: z.enum(["P2", "P3"]), enabled: z.boolean() }), async (v) => {
+  { method: "PUT", path: "med/schedules", role: "caregiver", help: "新增/修改服药计划", run: body(z.strictObject({ id: z.string().regex(/^[\w-]{1,40}$/), elder_id: elderId, time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), med_name: z.string().min(1).max(30), slot: z.string().max(10), color: z.string().max(10), waypoint_id: z.enum(["P2", "P3"]), enabled: z.boolean() }), async (v) => {
     const sch = { id: v.id, elderId: v.elder_id, time: v.time, medName: v.med_name, slot: v.slot, color: v.color, waypointId: v.waypoint_id, enabled: v.enabled };
     return command((e) => {
       if (!e.s.schedules.some((s) => s.id === sch.id) && e.s.schedules.length >= 20) return { ok: false, code: "conflict", message: "服药计划最多 20 条" };
@@ -142,7 +164,7 @@ export const routes: Route[] = [
   { method: "GET", path: "alerts/:id", help: "告警详情与处理时间线", run: async (c) => { await current(); const d = await Q.alertDetail(c.params[0]); return d ? Response.json({ ok: true, ...d }) : fail(404, "not_found", "告警不存在"); } },
   { method: "GET", path: "notifications", help: "通知卡片 (?show_names=1)", run: async (c) => {
     const items = await Q.withProcessingRecord(await Q.listNotifications(await runOf(c.query)));
-    const names = c.query.get("show_names") === "1" ? await Q.identityMap() : null;
+    const names = c.query.get("show_names") === "1" && atLeast(c.role, "family") ? await identityMap() : null;
     return Response.json({ ok: true, items: names ? items.map((n) => ({ ...n, elderName: n.elderId ? names[n.elderId] : null })) : items });
   } },
   { method: "POST", path: "notifications/:id/read", help: "标记已读", run: async (c) => ((await Q.markRead(c.params[0])) ? send({ ok: true, message: "已读" }) : fail(404, "not_found", "通知不存在或已处理")) },
@@ -155,8 +177,8 @@ export const routes: Route[] = [
     if (!r) return fail(404, "not_found", "报告不存在");
     return c.query.get("format") === "md" ? new Response(Q.reportMarkdown(r), { headers: { "content-type": "text/markdown; charset=utf-8" } }) : Response.json({ ok: true, report: r });
   } },
-  { method: "GET", path: "vitals", help: "手环读数 (?device_id&limit)", run: async (c) => { const limit = Math.min(Math.max(Number(c.query.get("limit")) || 100, 1), 1000); return Response.json({ ok: true, items: await Q.listVitals((await current()).run, c.query.get("device_id"), limit) }); } },
-  { method: "GET", path: "events", help: "事件流(增量) ?after=<id>&type=say", run: async (c) => {
+  { method: "GET", path: "vitals", role: "caregiver", help: "手环读数 (?device_id&limit)", run: async (c) => { const limit = Math.min(Math.max(Number(c.query.get("limit")) || 100, 1), 1000); return Response.json({ ok: true, items: await Q.listVitals((await current()).run, c.query.get("device_id"), limit) }); } },
+  { method: "GET", path: "events", role: "caregiver", help: "事件流(增量) ?after=<id>&type=say", run: async (c) => {
     const after = Number(c.query.get("after")) || 0;
     const limit = Math.min(Math.max(Number(c.query.get("limit")) || 200, 1), 1000);
     const items = await Q.listEvents((await current()).run, after, limit, c.query.get("type") ?? undefined);
@@ -187,18 +209,18 @@ export const routes: Route[] = [
     });
     return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } });
   } },
-  { method: "GET", path: "export/notifications.jsonl", help: "通知导出", run: async (c) => ndjson((await Q.listNotifications(await runOf(c.query))).reverse()) },
-  { method: "GET", path: "export/patrol.jsonl", help: "巡检导出", run: async (c) => ndjson((await Q.listPatrolLogs(await runOf(c.query), 5000)).map(patrolJson)) },
+  { method: "GET", path: "export/notifications.jsonl", role: "caregiver", help: "通知导出", run: async (c) => ndjson((await Q.listNotifications(await runOf(c.query))).reverse()) },
+  { method: "GET", path: "export/patrol.jsonl", role: "caregiver", help: "巡检导出", run: async (c) => ndjson((await Q.listPatrolLogs(await runOf(c.query), 5000)).map(patrolJson)) },
   { method: "GET", path: "summary", help: "子女端当日摘要(本轮记录)", run: async () => Response.json(await Q.familySummary((await current()).run)) },
   { method: "GET", path: "metrics", help: "实测指标(仿真), 无样本写待测", run: async (c) => Response.json(await Q.metrics(await runOf(c.query))) },
 
-  { method: "POST", path: "reset", help: "{keep_history?, clock?: realtime|manual}", run: body(z.strictObject({ keep_history: z.boolean().default(false), clock: z.enum(["realtime", "manual"]).default("realtime") }), async (v) => { const s = await resetAll({ keepHistory: v.keep_history, clock: v.clock }); return send({ ok: true, message: "已重置", run: s.run, clock: s.clock.mode }); }) },
-  { method: "POST", path: "sim/band", help: "{mode, device_id?} 模拟手环", run: body(band, (v) => command((e) => C.setBand(e, v.mode, v.device_id ?? v.elder_id ?? "A01"))) },
-  { method: "POST", path: "sim/fault", help: "注入 nav/detect/grasp 失败与到位误差", run: body(z.strictObject({ nav_fail: z.number().int().min(0).max(10).optional(), detect_fail: z.number().int().min(0).max(10).optional(), grasp_fail: z.number().int().min(0).max(10).optional(), arrival_error_m: z.number().min(0).max(0.3).optional(), arrival_error_deg: z.number().min(-15).max(15).optional(), arrival_error_times: z.number().int().min(1).max(10).optional() }), (v) => command((e) => C.setFaults(e, {
+  { method: "POST", path: "reset", role: "admin", help: "{keep_history?, clock?: realtime|manual}", run: body(z.strictObject({ keep_history: z.boolean().default(false), clock: z.enum(["realtime", "manual"]).default("realtime") }), async (v) => { const s = await resetAll({ keepHistory: v.keep_history, clock: v.clock }); return send({ ok: true, message: "已重置", run: s.run, clock: s.clock.mode }); }) },
+  { method: "POST", path: "sim/band", role: "admin", help: "{mode, device_id?} 模拟手环", run: body(band, (v) => command((e) => C.setBand(e, v.mode, v.device_id ?? v.elder_id ?? "A01"))) },
+  { method: "POST", path: "sim/fault", role: "admin", help: "注入 nav/detect/grasp 失败与到位误差", run: body(z.strictObject({ nav_fail: z.number().int().min(0).max(10).optional(), detect_fail: z.number().int().min(0).max(10).optional(), grasp_fail: z.number().int().min(0).max(10).optional(), arrival_error_m: z.number().min(0).max(0.3).optional(), arrival_error_deg: z.number().min(-15).max(15).optional(), arrival_error_times: z.number().int().min(1).max(10).optional() }), (v) => command((e) => C.setFaults(e, {
     ...(v.nav_fail != null && { navFail: v.nav_fail }), ...(v.detect_fail != null && { detectFail: v.detect_fail }), ...(v.grasp_fail != null && { graspFail: v.grasp_fail }),
     ...(v.arrival_error_m != null && { arrivalErrorM: v.arrival_error_m }), ...(v.arrival_error_deg != null && { arrivalErrorDeg: v.arrival_error_deg }), ...(v.arrival_error_times != null && { arrivalErrorTimes: v.arrival_error_times }),
   }))) },
-  { method: "POST", path: "sim/step", help: "{seconds} 手动时钟推进(需 reset clock=manual)", run: body(z.strictObject({ seconds: z.number().min(0.5).max(600) }), (v) => command((e) => {
+  { method: "POST", path: "sim/step", role: "admin", help: "{seconds} 手动时钟推进(需 reset clock=manual)", run: body(z.strictObject({ seconds: z.number().min(0.5).max(600) }), (v) => command((e) => {
     if (e.s.clock.mode !== "manual") return { ok: false, code: "conflict", message: "仅手动时钟模式可步进, 先 POST /api/reset {\"clock\":\"manual\"}" };
     e.advance(e.now + v.seconds * 1000);
     return { ok: true, message: "已推进", now: new Date(e.now).toISOString() };
@@ -213,7 +235,7 @@ export const routes: Route[] = [
   } },
 
   { method: "POST", path: "robot/estop", help: "{engaged} 软件急停", run: body(z.strictObject({ engaged: z.boolean() }), (v) => command((e) => C.setEstop(e, v.engaged))) },
-  { method: "POST", path: "robot/mode", help: "{mode: sim|external} 切换执行器", run: body(z.strictObject({ mode: z.enum(["sim", "external"]) }), (v) => command((e) => C.setNavMode(e, v.mode))) },
+  { method: "POST", path: "robot/mode", role: "admin", help: "{mode: sim|external} 切换执行器", run: body(z.strictObject({ mode: z.enum(["sim", "external"]) }), (v) => command((e) => C.setNavMode(e, v.mode))) },
   { method: "GET", path: "robot/action", help: "ROS 桥轮询当前动作", run: async () => {
     const s = await current();
     const a = s.robot.action;
@@ -242,6 +264,19 @@ export const routes: Route[] = [
     if (result.ok && v.item_pose && state.robot.navMode === "external" && t?.kind === "fetch" && t.phase === "confirm") getLlm().request(t.id, graspContext(item(t.data.itemId!)!, [state.robot.x, state.robot.y, state.robot.yaw], t.data.detected));
     return send(result);
   }) },
+
+  // M5: 身份映射(管理员)。明文只出现在请求 / 响应里, 落库即密文; 事件只带编号。密钥不可用时给出原因(消息不含密钥), 不走通用 500。
+  { method: "GET", path: "identity", role: "admin", help: "身份映射: 称呼 / 家属联系方式明文(解不开的为 null); legacy = 仍是旧版明文", run: async () => keyErrors(async () => {
+    const items = await identityItems();
+    return Response.json({ ok: true, encrypted: items.every((i) => !i.legacy), keySource: identityKeySource(), items });
+  }) },
+  { method: "PUT", path: "identity/:id", role: "admin", help: "{elder_id, display_name: 1..20 字, family_contact?: 0..40 字(省略 = 清空)} 加密保存; 事件只记编号", run: async (c) => {
+    const parsed = z.strictObject({ elder_id: elderId, display_name: z.string().trim().min(1).max(20), family_contact: z.string().trim().max(40).nullable().optional() }).safeParse(c.body);
+    if (!parsed.success) return fail(400, "invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    if (c.params[0] !== parsed.data.elder_id) return fail(400, "invalid", "路径里的编号必须与 elder_id 一致");
+    return keyErrors(async () => Response.json({ ok: true, message: "已加密保存", item: await putIdentity((await current()).run, { elderId: parsed.data.elder_id, displayName: parsed.data.display_name, familyContact: parsed.data.family_contact || null }) }));
+  } },
+  { method: "DELETE", path: "identity/:id", role: "admin", help: "删除映射(之后只显示编号)", run: async (c) => ((await deleteIdentity((await current()).run, c.params[0])) ? Response.json({ ok: true, message: "已删除" }) : fail(404, "not_found", "映射不存在")) },
 ];
 
 export function match(method: string, segments: string[]) {

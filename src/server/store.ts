@@ -4,7 +4,7 @@ import { eq, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as T from "@/db/schema";
 import { initialState } from "./core/commands";
-import { IDENTITY_SEED } from "./core/config";
+import { ensureIdentityEncrypted, seedIdentity } from "./identity";
 import { ensureSchema } from "./ensure-schema";
 import { Engine } from "./core/engine";
 import { LAYOUT } from "./core/layout";
@@ -16,7 +16,7 @@ const RETENTION_MS = 24 * 3600_000;
 const date = (v: number | null | undefined) => (v == null ? null : new Date(v));
 
 async function seed(tx: Tx, state: EngineState) {
-  await tx.insert(T.elderIdentity).values(IDENTITY_SEED).onConflictDoNothing();
+  await seedIdentity(tx); // M5: 演示映射直接写密文(只补缺不覆盖)
   await tx.insert(T.elders).values(LAYOUT.elders.map((e) => ({ elderId: e.id, deviceId: e.device_id, room: e.room }))).onConflictDoNothing();
   for (const s of state.schedules) await tx.insert(T.medSchedules).values(s).onConflictDoUpdate({ target: T.medSchedules.id, set: s });
 }
@@ -126,6 +126,7 @@ export async function withEngine<R>(fn: (e: Engine) => R): Promise<{ result: R; 
   let fxOut: Effect[] = [];
   let run = 0;
   await ensureSchema();
+  await ensureIdentityEncrypted(); // M5: 老库里的明文映射惰性加密(进程内只做一次, 失败不阻塞引擎)
   const out = await db.transaction(async (tx) => {
     const state = await lockState(tx);
     const e = new Engine(state);
@@ -159,6 +160,7 @@ export async function withEngine<R>(fn: (e: Engine) => R): Promise<{ result: R; 
 
 export async function resetAll(opts: { keepHistory: boolean; clock: "realtime" | "manual" }): Promise<EngineState> {
   await ensureSchema();
+  await ensureIdentityEncrypted();
   return db.transaction(async (tx) => {
     const prev = await lockState(tx);
     if (!opts.keepHistory) {

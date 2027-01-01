@@ -12,9 +12,13 @@ home_care_ws/build/
 home_care_ws/install/
 home_care_ws/log/
 
-# 内嵌 PostgreSQL 数据目录与 Python 虚拟环境
+# 内嵌 PostgreSQL 数据目录与 Python 虚拟环境(.pgdata-*/ 为并行启动的第二个实例, 如测试库 5433)
 .pgdata/
+.pgdata-*/
 .venv/
+
+# 身份映射加密密钥文件(默认 .secrets/identity.key, 首次运行自动生成; 丢失 = 已加密的称呼无法恢复)
+.secrets/
 
 # 模型/权重下载缓存(提交转换后的模型, 不提交原始压缩包)
 *.tar.bz2
