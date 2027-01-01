@@ -30,6 +30,6 @@ export const emergency: TaskHandler = {
     if (t.phase === "securing" && e.s.robot.action?.taskId === t.id) return;
     e.finish(t, "done", a ? a.state : "resolved");
     const rest = e.openTasks();
-    if (rest.length && !rest.some((x) => x.kind === "emergency")) e.say("好的, 我继续刚才的事情。");
+    if (rest.length && !rest.some((x) => x.kind === "emergency")) e.say("好嘞, 我继续刚才的事情。");
   },
 };

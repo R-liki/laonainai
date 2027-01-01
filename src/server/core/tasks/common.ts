@@ -31,7 +31,7 @@ export const returnHome: TaskHandler = {
       t.retryCount++;
       e.startAction(t.id, "navigate", { waypointId: "P0" });
     } else {
-      e.say("暂时无法回到充电位, 请人工协助。");
+      e.say("回起点这一步没成功, 请人工协助。");
       e.finish(t, "failed", "返回充电位失败");
     }
   },

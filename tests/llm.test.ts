@@ -248,6 +248,7 @@ describe("引擎侧防御与事件落库", () => {
     const g = make();
     expect(handleVoicePlan(g, "巡检", plan("health_ok", { llm: { intent: "health_ok", confidence: 1 } }))).toMatchObject({ ok: true, intent: "start_patrol" }); // 规则已有结论
     expect(g.openTasks("patrol")).toHaveLength(1);
+    expect(events(g, "voice_in")[0]).toMatchObject({ intent: "start_patrol", via: "rule", llmIntent: "health_ok", llmConfidence: 1, reconcile: "llm_plan_rejected" }); // 规则胜出也记下 LLM 的意见
   });
 
   it("allowCritical 的关键改判会被执行, 并记为 llm_override", () => {
@@ -432,7 +433,7 @@ describe("服务层(默认关闭 / mock / 出错回退)", () => {
     expect(s.take("T1")).toEqual({ resolved: false }); // 取过就清
     s.request("T2", ctx);
     await s.settle(2000);
-    expect(s.take("T2")).toEqual({ resolved: true, strategy: null }); // 默认应答为空 → 不合法
+    expect(s.take("T2")).toEqual({ resolved: true, strategy: null, reason: "llm_invalid_output" }); // 默认应答为空 → 不合法(与"没算完"区分开)
     s.request("T3", { ...ctx, feasiblePitches: [] });
     expect(s.status().pendingGrasp).toBe(0); // 没有可行俯角就不规划
     const slow = new LlmService(mockSettings());

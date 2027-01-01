@@ -245,7 +245,7 @@ export function escalate(e: Engine, a: Alert, reason: string) {
   sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : reason === "elder_requested" ? "老人要求联系家属并拨打 120" : "健康异常未确认", call ? { emergencyCallId: call.id, channels: call.channels, callTrigger: call.trigger } : {});
   if (call) {
     e.screen(`已通知家里人 · 正在拨打 120`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
-    e.say(call.trigger === "accepted" ? "好的, 正在为您呼叫家里人和拨打急救电话。" : "已为您呼叫家里人, 正在为您拨打急救电话。", "urgent");
+    e.say(call.trigger === "accepted" ? "好嘞, 正在为您呼叫家里人和拨打急救电话。" : "已为您呼叫家里人, 正在为您拨打急救电话。", "urgent");
   } else e.say("我已经通知家属和护理端。", "urgent");
 }
 
@@ -273,7 +273,7 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
   const a = e.s.alerts[alertId];
   if (!a) return { ok: false, code: "not_found", message: "没有这条未结束的告警" };
   if (ELDER_SOURCES.includes(source)) {
-    if (a.type === "call_help") return { ok: false, code: "conflict", message: "呼叫帮助需护理端处理, 或由老人说'取消呼叫'" };
+    if (a.type === "call_help") return { ok: false, code: "conflict", message: "这条求助已通知家属, 需护理端处理; 老人想撤销请到屏幕上按, 或找家属。" };
     if (a.state === "pending_confirm" || a.state === "declined") {
       a.state = "confirmed";
       a.helpPhase = null;
@@ -281,7 +281,7 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
       a.ackedAt = e.now;
       a.ackSource = source;
       e.alertChanged(a, "confirmed", { source });
-      e.say("好的, 知道了。我会继续留意读数。");
+      e.say("好嘞, 我记下了, 会继续留意读数。");
     } else if (a.state === "escalated" && !a.elderResponded) {
       a.elderResponded = true;
       a.ackedAt = e.now;
@@ -320,7 +320,7 @@ export function raiseHelp(e: Engine, elderId: string | null, note: string, call1
   sendAlertNotice(e, a, "emergency", "呼叫帮助");
   // 老人主动呼叫 = 明确需要帮助: 记一条呼叫记录(默认只通知家属; 明确要求打 120 的才含 120)
   triggerEmergencyCall(e, a, "accepted", call120 ? ["family", "120"] : ["family"], note);
-  e.say("好的, 已经帮您通知家属和护理端。", "urgent");
+  e.say("好嘞, 已经帮您通知家属和护理端。", "urgent");
   ensureEmergencyTask(e, a);
   return { ok: true, message: "已通知家属/护理端", alertId: a.id };
 }
@@ -329,13 +329,13 @@ export function raiseHelp(e: Engine, elderId: string | null, note: string, call1
 export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "decline_help" | "ok", source: AckSource): CommandResult {
   const a = e.s.alerts[alertId];
   if (!a) return { ok: false, code: "not_found", message: "没有这条未结束的告警" };
-  if (a.type === "call_help") return { ok: false, code: "conflict", message: "呼叫帮助已通知家属, 如需取消请说'取消呼叫'或由家属处理" };
+  if (a.type === "call_help") return { ok: false, code: "conflict", message: "这条求助已通知家属; 想撤销请到屏幕上按, 或由家属处理。" };
   if (answer === "ok") return ackAlert(e, alertId, source);
   if (answer === "need_help") {
     if (a.state === "escalated") {
       if (!a.emergencyCallId || e.s.emergencyCalls[a.emergencyCallId]?.status !== "triggered") {
         triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
-        e.say("好的, 正在为您联系家里人和拨打急救电话。", "urgent");
+        e.say("好嘞, 正在为您呼叫家里人和拨打急救电话。", "urgent");
       } else e.say("已经在联系了, 请稍等。", "urgent");
       return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state };
     }
@@ -347,7 +347,7 @@ export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "d
     return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state, callId: a.emergencyCallId };
   }
   // decline_help: 老人说"不需要" —— 不联系任何人, 不拨 120, 机器人继续任务
-  if (a.state !== "pending_confirm") return { ok: false, code: "conflict", message: a.state === "declined" ? "已记录您不需要" : `告警当前状态为 ${a.state}, 家属已收到通知, 如需取消请联系家属` };
+  if (a.state !== "pending_confirm") return { ok: false, code: "conflict", message: a.state === "declined" ? "这条提醒已经记下: 暂不打扰" : `这条提醒已经通知过家属(${a.state}), 想改动请找家属。` };
   const wasCountdown = a.helpPhase === "countdown";
   a.state = "declined";
   a.helpPhase = null;
@@ -357,7 +357,7 @@ export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "d
   a.ackSource = source;
   a.elderResponded = true;
   e.alertChanged(a, "declined", { source, declines: a.declines, cancelledCountdown: wasCountdown });
-  e.say("好的, 我不会通知任何人, 会继续留意您的读数。有需要随时告诉我。");
+  e.say("好嘞, 我不会通知任何人, 会继续留意您的读数。有情况随时告诉我。");
   e.screen(`已记录: ${a.elderId} 暂不需要帮助`, [a.values.items.join("、"), "我会继续留意读数"], a.id);
   return { ok: true, message: "已记录: 不需要, 未联系家属, 未拨 120", alertId, state: a.state, declines: a.declines, cancelledCountdown: wasCountdown };
 }

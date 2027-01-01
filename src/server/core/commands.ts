@@ -51,6 +51,7 @@ function resolvePlan(e: Engine, rule: Parsed, plan: VoicePlan | null): Parsed & 
       (plan.intent !== "fetch" || !!it?.enabled);
     if (valid) return { intent: plan.intent, itemId: it?.id ?? plan.itemId, text: rule.text, source: plan.source, reason: plan.reason };
     e.event("llm_plan_rejected", { plan: plan.intent, source: plan.source });
+    return { ...rule, source: "rule", reason: "llm_plan_rejected" };
   }
   return { ...rule, source: "rule" };
 }
@@ -67,10 +68,10 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
   const echo = voiceEchoResult(e, input);
   if (echo) return echo;
   const p = resolvePlan(e, parseIntent(input), plan);
-  // voice_in 事件: 规则路径的字段不变(text / intent); 经过 LLM 时附上 via / 置信度 / 回退原因, 便于回放与评测
+  // voice_in 事件: 规则路径的字段不变(text / intent); LLM 开启时无论谁胜出都附上 via / LLM 的意见 / 调和原因, 便于回放与评测
   e.event("voice_in", {
     text: p.text, intent: p.intent,
-    ...(plan && p.source !== "rule" && { via: p.source, llmIntent: plan.llm?.intent, llmConfidence: plan.llm?.confidence, reconcile: p.reason }),
+    ...(plan && { via: p.source, llmIntent: plan.llm?.intent ?? null, llmConfidence: plan.llm?.confidence ?? null, reconcile: p.reason ?? null }),
     ...(plan?.fallback && { llmFallback: plan.fallback }),
   });
   const withIntent = (r: CommandResult): CommandResult => {
@@ -89,7 +90,7 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
   // 普通否定(没有健康告警待回答时): 取物确认 / 服药 / 应答
   const negation = (): CommandResult => {
     if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, false));
-    return reply(true, "好的。");
+    return reply(true, "好嘞。");
   };
   const pickOne = (): Alert | null | "ambiguous" => (answerable.length > 1 ? "ambiguous" : (answerable[0] ?? null));
 
@@ -128,24 +129,24 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
     case "health_ok":
     case "yes": {
       // "嗯/好的"不足以说明身体没事: 健康告警只接受明确表述, 否则继续计时直至升级
-      if (p.intent === "yes" && pending.length) return reply(false, "我没听清, 您现在身体感觉怎么样? 也可以在屏幕上确认。", "ambiguous");
+      if (p.intent === "yes" && pending.length) return reply(false, "刚才那句我没听明白, 您现在身体感觉怎么样? 或者到屏幕上确认也行。", "ambiguous");
       const candidates = p.intent !== "health_ok" ? [] : pending.length ? pending : open;
       if (candidates.length > 1) return reply(false, "现在有两条健康提醒, 为避免确认错人, 请在屏幕上按编号确认。", "ambiguous");
       if (candidates.length === 1) return withIntent(ackAlert(e, candidates[0].id, "voice"));
       if (p.intent === "health_ok") return reply(true, "那就好。");
       if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, true));
       if (active?.kind === "med_remind" && active.phase === "waiting") return withIntent(ackMed(e, active.id, "taken", "voice"));
-      return reply(true, "好的。");
+      return reply(true, "好嘞。");
     }
     case "no":
-      if (pending.length) return reply(false, "我没听清, 您现在身体感觉怎么样? 也可以在屏幕上确认。", "ambiguous");
+      if (pending.length) return reply(false, "刚才那句我没听明白, 您现在身体感觉怎么样? 或者到屏幕上确认也行。", "ambiguous");
       return negation();
     case "med_ack":
       return withIntent(ackMed(e, null, "taken", "voice"));
     case "med_refuse":
       return withIntent(ackMed(e, null, "refused", "voice"));
     case "med_not_yet":
-      return e.openTasks("med_remind").length ? reply(true, "好的, 您慢慢来, 我等您。") : reply(false, "现在没有待确认的服药提醒。", "not_found");
+      return e.openTasks("med_remind").length ? reply(true, "好嘞, 您慢慢来, 我等您。") : reply(false, "现在没有待确认的服药提醒。", "not_found");
     case "cancel": {
       const help = Object.values(e.s.alerts).find((a) => a.type === "call_help");
       if (help && /呼叫|不用|算了/.test(p.text)) {
@@ -153,26 +154,26 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
         // 关联的紧急呼叫一并取消(老人自己撤销)
         if (help.emergencyCallId && e.s.emergencyCalls[help.emergencyCallId]?.status === "triggered") resolveEmergencyCall(e, help.emergencyCallId, "cancel", "voice", "老人语音取消呼叫");
         closeAlert(e, help, "closed", "老人语音取消呼叫");
-        // 播报里不用"取消"二字: 麦克风回声会被解析成取消任务的指令
-        return reply(true, "好的, 已停止呼叫, 并告知家属。");
+        // 播报里不用指令词("取消"/"停止呼叫"等): 麦克风回声会被解析成指令, 这句话本身就会把呼叫再取消一次
+        return reply(true, "好嘞, 这次呼叫已经结束, 家属也收到通知了。");
       }
       // 语音取消只作用于取物/巡检/回位; 吃药提醒和健康告警需要明确确认
       const target = e.openTasks().filter((t) => ["fetch", "patrol", "return_home"].includes(t.kind)).sort((a, b) => Number(b.id === e.s.activeTaskId) - Number(a.id === e.s.activeTaskId) || a.priority - b.priority)[0];
-      if (!target) return reply(false, "现在没有可以取消的任务。", "not_found");
+      if (!target) return reply(false, "现在没有在做的任务。", "not_found");
       e.cancelTask(target, "语音取消");
-      return reply(true, "好的, 已取消。");
+      return reply(true, "好嘞, 这件事不做了。");
     }
     case "taken":
       return withIntent(itemTaken(e));
     case "fetch":
       return withIntent(createFetchTask(e, p.itemId!));
     case "fetch_unsupported":
-      return reply(false, "目前只能拿茶几固定位置的遥控器、小水杯和手帕纸。", "unsupported");
+      return reply(false, "目前只支持茶几固定位置的遥控器、小水杯和手帕纸。", "unsupported");
     case "start_patrol":
       return withIntent(createPatrolTask(e, 1));
     case "go_home":
       if (!e.openTasks("return_home").length) e.createTask("return_home", {});
-      return reply(true, "好的, 稍后返回充电位。");
+      return reply(true, "好嘞, 稍后我回到起点。");
     default:
       // 播报里不念指令原文(避免回声触发), 指令提示走返回值/屏幕
       return { ...reply(false, "这句我没听懂。", "unknown_intent"), hints: ["帮我拿遥控器", "我吃了", "我没事", "不舒服", "呼叫帮助", "取消"] };
@@ -231,8 +232,8 @@ export function taskCommand(e: Engine, c: TaskCommand): CommandResult {
     return { ok: true, message: dup ? "已在返回队列" : "返回充电位", taskId: t.id };
   }
   const t = c.taskId ? e.s.tasks[c.taskId] : (e.activeTask() ?? e.openTasks().sort((a, b) => a.priority - b.priority)[0]);
-  if (!t) return { ok: false, code: "not_found", message: "没有可取消的任务" };
-  if (t.kind === "emergency") return { ok: false, code: "conflict", message: "告警任务不能取消, 请确认或处理对应告警" };
+  if (!t) return { ok: false, code: "not_found", message: "没有在做的任务" };
+  if (t.kind === "emergency") return { ok: false, code: "conflict", message: "这条任务对应的是告警, 请先确认或处理那条告警" };
   e.cancelTask(t, "页面/接口取消");
   return { ok: true, message: "已取消", taskId: t.id };
 }
@@ -283,11 +284,11 @@ export function setEstop(e: Engine, engaged: boolean): CommandResult {
     e.schedule(); // 挂起当前任务
     e.cancelAction("estop");
     e.screen("急停", ["底盘与机械臂已停止", "解除需在屏幕/页面操作"]);
-    e.say("已急停。", "urgent");
+    e.say("机器已经停住, 等您在屏幕上处理。", "urgent");
     e.notify({ kind: "estop", level: "warning", audience: "caregiver", title: "机器人急停", body: "急停已触发, 健康监测与通知仍在运行。", elderId: null, deviceId: null, relatedId: "robot", fields: {} });
   } else {
     if (r.arm === "extended") e.startAction("system", "safe_pose");
-    e.say("急停已解除。");
+    e.say("现在能继续了。");
   }
   return { ok: true, message: engaged ? "已急停" : "已解除急停" };
 }
@@ -300,7 +301,7 @@ export function setPerson(e: Engine, p: Omit<PersonState, "ts">): CommandResult 
   e.s.person = { ...p, ts: e.now };
   if (p.detected && p.gesture === "wave" && e.now - e.s.waveGreetedAt > 30_000 && !Object.keys(e.s.alerts).length) {
     e.s.waveGreetedAt = e.now;
-    e.say("我看到您在招手, 需要帮忙吗?");
+    e.say("我看到您在招手, 您有什么吩咐吗?");
   }
   return { ok: true, message: "已更新匿名人体状态" };
 }
@@ -318,7 +319,7 @@ export function setNavMode(e: Engine, mode: "sim" | "external"): CommandResult {
 export function actionResult(e: Engine, actionId: string, result: ActionResult & { pose?: [number, number, number]; itemPose?: [number, number, number, number] }): CommandResult {
   const r = e.s.robot;
   if (r.navMode !== "external") return { ok: false, code: "conflict", message: "当前为仿真执行器, 不接收外部结果" };
-  if (!r.action || r.action.id !== actionId) return { ok: false, code: "stale", message: "动作已取消或过期, 结果忽略" };
+  if (!r.action || r.action.id !== actionId) return { ok: false, code: "stale", message: "动作已经失效(已结束或过期), 结果忽略" };
   const { pose, itemPose, ...rest } = result;
   // 不带实测位姿就无法做可抓性检查, 不能假定"正好到位"
   if (r.action.kind === "navigate" && result.success && !pose) return { ok: false, code: "invalid", message: "导航成功需附带实测位姿 pose=[x,y,yawDeg]" };

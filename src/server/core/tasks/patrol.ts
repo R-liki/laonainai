@@ -10,7 +10,7 @@ const targetOf = (t: Task) => (t.data.index! < 0 ? "P0" : ROUTE[t.data.index!]);
 
 export function createPatrolTask(e: Engine, laps = 1): CommandResult {
   const dup = e.openTasks("patrol")[0];
-  if (dup) return { ok: false, code: "conflict", message: "已有巡检任务", taskId: dup.id };
+  if (dup) return { ok: false, code: "conflict", message: "已经在逐个点位检查了, 请稍候", taskId: dup.id };
   const t = e.createTask("patrol", { laps, lap: 1, index: 0, rows: [], retries: 0, interrupted: 0, resumed: 0, navRetry: 0 });
   return { ok: true, message: `巡检已排入任务(${laps} 圈)`, taskId: t.id };
 }
@@ -70,7 +70,7 @@ function next(e: Engine, t: Task) {
     if (t.data.lap! > t.data.laps!) {
       t.data.lap = t.data.laps;
       e.fx.push({ t: "patrolReport", report: buildReport(e, t, "done") });
-      e.say("巡检完成。");
+      e.say("这一圈走完了, 记录已经存好。");
       return e.finish(t, "done", "巡检完成");
     }
   }

@@ -37,7 +37,7 @@ export interface ChatOutcome {
 export const CANNED = {
   dosage: "药的品种和每次吃多少, 请按医生说的来, 这个我不能替您定。",
   diagnosis: "您的情况我判断不了。要是现在感觉不太对, 请让家里人陪您去看医生。",
-  fallback: "这句我没听懂。您可以说得慢一点、简单一点。",
+  fallback: "这句我没听懂。您说得慢一点、简单一点会更好。",
 } as const;
 
 const MED_RE = /药|服用|剂量/;

@@ -12,10 +12,40 @@ export interface Parsed { intent: Intent; itemId?: string; text: string }
 
 export const normalize = (input: string) => input.replace(/[\s,.!?;:~，。！？、；：～…"'“”‘’()（）]/g, "");
 
-/** 麦克风可能收到机器人自己的播报: 8 s 内、≥6 字且是播报原文片段的输入视为回声。 */
+/** 回声窗口: 8 s 起算, 再按播报字数加长(中文约 4 字/秒, 给老人放的语速更慢, 每字按 250 ms 计), 最长 20 s。 */
+export const ECHO_BASE_MS = 8000;
+export const ECHO_PER_CHAR_MS = 250;
+export const ECHO_MAX_MS = 20000;
+
+/** 麦克风可能收到机器人自己的播报: 播报之后的一段时间内、≥6 字且是播报原文片段的输入视为回声。 */
 export function isEcho(input: string, says: { text: string; at: number }[], now: number): boolean {
   const text = normalize(input);
-  return text.length >= 6 && says.some((s) => now - s.at < 8000 && normalize(s.text).includes(text));
+  if (text.length < 6) return false;
+  return says.some((s) => {
+    const window = Math.min(ECHO_MAX_MS, ECHO_BASE_MS + ECHO_PER_CHAR_MS * normalize(s.text).length);
+    return now - s.at < window && normalize(s.text).includes(text);
+  });
+}
+
+/**
+ * 文案的回声风险: 2–5 字的片段能命中任何意图, 或(不足 6 字、过滤不掉的)整句能命中意图。
+ * 播报文案必须零风险 —— isEcho 只拦 ≥6 字的输入, 短片段只能靠"文案里不含指令词"。
+ */
+const riskCache = new Map<string, string[]>();
+export function speechRisk(text: string): string[] {
+  const key = normalize(text);
+  const hit = riskCache.get(key);
+  if (hit) return hit;
+  const hits = new Set<string>();
+  if (key.length && key.length < 6 && parseIntent(key).intent !== "unknown") hits.add(key);
+  for (let i = 0; i < key.length; i++) for (let len = 2; len <= 5 && i + len <= key.length; len++) {
+    const frag = key.slice(i, i + len);
+    if (parseIntent(frag).intent !== "unknown") hits.add(frag);
+  }
+  const out = [...hits];
+  if (riskCache.size > 2000) riskCache.clear();
+  riskCache.set(key, out);
+  return out;
 }
 
 export function parseIntent(input: string): Parsed {
@@ -25,21 +55,21 @@ export function parseIntent(input: string): Parsed {
 
   if (has(/急停/)) return out("estop");
   if (has(/再说一遍|再讲一遍|没听清|听不清|你说什么|说啥/)) return out("repeat");
-  if (has(/(取消|不用|撤销)呼叫/)) return out("cancel");
-  if (has(/呼叫帮助|呼叫家人|叫人来|帮我叫人|救命|帮帮我|快来人/)) return out("call_help");
+  if (has(/((取消|不用|撤销|停止|别)呼叫)/)) return out("cancel");
+  if (has(/呼叫帮助|呼叫家人|叫人来|帮我叫人|救命|帮帮我|快来人|我不行了|撑不住了?/)) return out("call_help");
   // 老人对"要不要通知家里人 / 打急救电话"的回答。注意: 机器人的播报里不能出现这些触发词, 否则麦克风会把自己的话当成回答。
   // 先判"不需要": "别打 120""不需要帮我打 120"这类句子里也有"打 120"。
-  if (has(/不需要|不用了?$|^不用$|不用麻烦|别打|别联系|别通知|不要打|不要叫|不用叫|不用联系|不要通知|不用通知|别叫救护车|我自己来|没大事/)) return out("decline_help");
-  if (has(/需要帮助|需要你们?帮|^需要$|^要$|帮我打\s*(急救|电话|120)|打\s*120|拨打\s*120|联系(子女|家人|家里人)|通知(子女|家人|家里人)|叫救护车|帮我联系/)) return out("need_help");
+  if (has(/不需要|^不用了|不用了?$|^不用$|不用麻烦|别打|别联系|别通知|不要打|不要叫|不用叫|不用联系|不要通知|不用通知|别叫救护车|我自己来|没大事/)) return out("decline_help");
+  if (has(/需要帮助|需要你们?帮|^需要$|^要$|帮我打\s*(急救|电话|120)|打\s*120|拨打\s*120|(联系|通知)我?(子女|家人|家里人)|叫救护车|帮我联系/)) return out("need_help");
   // 否定不适("没有不舒服""不难受")要先于不适判断; "不是很好"要先于"很好"。
   const negatedPain = /(没有|没|不)(不舒服|难受|头晕|胸闷|胸痛|疼|痛)/g;
   const rest = text.replace(negatedPain, "");
   if (/不舒服|难受|不太好|很不好|不大好|不是很好|不是很舒服|不怎么好|不怎么舒服|不太舒服|胸闷|胸痛|头晕|喘不上|好疼|很痛|好痛|很疼|^不好$|我不好/.test(rest)) return out("unwell");
   if (rest !== text) return out("health_ok");
-  if (has(/不吃|不想吃|不用吃|拒绝吃/)) return out("med_refuse");
+  if (has(/不吃|不想吃|不要吃|不肯吃|不服用|拒绝吃|拒绝服用/)) return out("med_refuse");
   if (has(/没吃|还没|等一下|等一会|等会|待会/)) return out("med_not_yet");
-  // "别去拿 / 先别拿 / 别帮我拿" 这类否定要早于下面的"拿"判断, 否则"先别去拿水杯了"会变成取物
-  if (has(/停下|停一下|^停$|别动|取消|算了|别(去|帮(我|您)|替我)?拿|不要(去)?拿|不用(去)?拿|不拿了|不要了/)) return out("cancel");
+  // "别去拿 / 先别拿 / 先不拿水杯了" 这类否定要早于下面的"拿"判断; "把巡检停了 / 巡逻先停一停"要早于巡检判断
+  if (has(/停下|停一下|^停$|停了|停一停|先停|暂停|别动|取消|算了|别(去|帮(我|您)|替我)?拿|不要(去)?拿|不用(去)?拿|不(要|去)?拿.{0,8}了|不要了/)) return out("cancel");
   if (has(/^(对|是|好)?的?拿吧$|就是它|就是这个/)) return out("yes");
   if (has(/拿到了|拿到啦|拿走了|收到了/)) return out("taken");
   if (has(/拿|取|递|送/)) {
@@ -49,8 +79,8 @@ export function parseIntent(input: string): Parsed {
       .find((x) => text.includes(x.a));
     return match?.enabled ? out("fetch", match.id) : out("fetch_unsupported", match?.id);
   }
-  if (has(/吃了|吃过了|已经吃|服过了/)) return out("med_ack");
-  if (has(/没事|还好|挺好|很好|没问题|不用担心/)) return out("health_ok");
+  if (has(/吃了|吃过了|吃过药|已经吃|服过了|服药了/)) return out("med_ack");
+  if (has(/没事|还好|挺好|很好|没问题|不用担心|还行|身体不错/)) return out("health_ok");
   if (has(/不是|不对|^不$|^不用了?$|^否$|错了/)) return out("no");
   if (has(/^(是的?|对的?|对呀|好的?|好呀|嗯+|可以|行)$|知道了|好的|^是这个|对是|是的/)) return out("yes");
   if (has(/巡检|巡逻|转一圈/)) return out("start_patrol");

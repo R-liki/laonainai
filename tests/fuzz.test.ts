@@ -75,6 +75,10 @@ describe("随机压力(第 4 轮审查)", () => {
         if (e.s.robot.estop && r() < 0.05) C.setEstop(e, false);
         e.step();
         invariants(e, `seed=${seed} step=${i}`);
+        // 回声防线运行期闸门: 随机场景里不应出现任何被拦截的播报(say_blocked), 否则说明有文案含指令词
+        for (const f of e.fx) if (f.t === "event" && f.type === "say_blocked") expect.fail(`播报被回声防线拦截: ${JSON.stringify((f.payload as { text: string }).text)}`);
+        // 回声防线运行期闸门: 随机场景里不应出现任何被拦截的播报(say_blocked), 否则说明有文案含指令词
+        for (const f of e.fx) if (f.t === "event" && f.type === "say_blocked") expect.fail(`播报被回声防线拦截: ${JSON.stringify((f.payload as { text: string }).text)}`);
         for (const f of e.fx) if (f.t === "taskEvent" && f.event === "phase") reached.add(String((f.detail as { phase: string }).phase));
         e.fx = [];
       }

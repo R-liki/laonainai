@@ -9,7 +9,7 @@ import { ackAlert } from "../src/server/core/health";
 import { graspable, itemMotion, solvePlace } from "../src/server/core/kinematics";
 import { ITEMS, waypoint } from "../src/server/core/layout";
 import { ackMed } from "../src/server/core/tasks/medication";
-import { parseIntent } from "../src/server/core/voice";
+import { isEcho, parseIntent } from "../src/server/core/voice";
 import type { Effect, Task } from "../src/server/core/types";
 
 const make = (seed?: number) => {
@@ -659,8 +659,6 @@ describe("紧急联系先问老人 (docs/项目计划.md §4)", () => {
   // 回声防线: 这些意图若由机器人自己的播报触发, 后果是误拨 120 / 误取消拨号 / 误确认 / 误取消任务 / 急停
   const CRITICAL = new Set(["need_help", "decline_help", "health_ok", "unwell", "call_help", "cancel", "estop"]);
   const BROADER = new Set([...CRITICAL, "med_ack", "med_refuse", "taken", "start_patrol"]);
-  // 取物流程里基线自带"我先不拿了"等含"不拿了"的播报(有自己的回声过滤), 取物场景不检查 cancel
-  const NO_CANCEL = new Set([...CRITICAL].filter((i) => i !== "cancel"));
   const assertSaysSafe = (e: Engine, set: Set<string> = CRITICAL) => {
     for (const text of said(e)) expect(set.has(parseIntent(text).intent), `播报会被解析成关键指令: "${text}" → ${parseIntent(text).intent}`).toBe(false);
   };
@@ -706,7 +704,7 @@ describe("紧急联系先问老人 (docs/项目计划.md §4)", () => {
     expect(alerts(e)[0]).toMatchObject({ state: "declined", reasks: 2 });
     expect(emergencyNotes(e)).toHaveLength(0);
     expect(calls(e)).toHaveLength(0);
-    assertSaysSafe(e, NO_CANCEL);
+    assertSaysSafe(e); // 取物流程的播报已改写(不再有「我先不拿了」等说法), cancel 同样检查
   });
 
   it("E3 沉默: 15 s 询问 + 10 s 倒计时 → 通知家属 + 拨打 120; 倒计时中说'不需要'可取消", () => {
@@ -853,6 +851,33 @@ describe("语音意图与运动学", () => {
     ["A01 您好, 您的心率有点快。要不要我帮您给家里人打电话, 或者打急救电话?", "unknown"],
     ["我没有听到您的回答。10 秒后, 我将为您呼叫家里人并拨打急救电话。您能听见吗?", "unknown"],
   ])("“%s” → %s", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
+
+  it.each([
+    ["先不拿水杯了", "cancel"], ["把巡检停了", "cancel"], ["巡逻先停一停", "cancel"], ["别拿了", "cancel"], ["停止呼叫", "cancel"],
+    ["不用了, 谢谢", "decline_help"], ["吃过药了", "med_ack"], ["我身体还行", "health_ok"], ["这个药我不要吃", "med_refuse"], ["不肯吃药", "med_refuse"],
+    ["麻烦通知我家里人一声", "need_help"], ["我不行了", "call_help"], ["撑不住了", "call_help"],
+  ])("口语改写“%s” → %s(规则解析, 不依赖 LLM)", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
+
+  it("回声防线运行期闸门: 含指令词的文案不播报, 只记 say_blocked", () => {
+    const e = make();
+    e.say("好的, 我去拿遥控器。");
+    e.say("我看到遥控器, 是这个吗?");
+    e.say("好嘞, 这就去办遥控器这件事。");
+    const says = e.fx.filter((f) => f.t === "event" && f.type === "say");
+    const blocked = e.fx.filter((f) => f.t === "event" && f.type === "say_blocked");
+    expect(says).toHaveLength(1);
+    expect(((says[0] as unknown as { payload: { text: string } }).payload).text).toBe("好嘞, 这就去办遥控器这件事。");
+    expect(((blocked[0] as unknown as { payload: { risky: string[] } }).payload).risky).toContain("拿遥控器");
+    expect(((blocked[1] as unknown as { payload: { risky: string[] } }).payload).risky).toContain("是这个");
+    expect(e.s.recentSays.map((x) => x.text)).toEqual(["好嘞, 这就去办遥控器这件事。"]); // 被拦截的不进回声窗口
+  });
+
+  it("回声窗口按播报字数加长: 长句播完之后仍算回声", () => {
+    const said = { text: "我没有听到您的回答。10 秒后, 我将为您呼叫家里人并拨打急救电话。您能听见吗?", at: 1000 };
+    expect(isEcho("我将为您呼叫家里人并拨打急救电话", [said], 1000 + 8300)).toBe(true); // 8.3 s: 老规则(8 s)已放行, 这句 34 字还没播完
+    expect(isEcho("我将为您呼叫家里人并拨打急救电话", [said], 1000 + 20000)).toBe(false); // 上限 20 s
+    expect(isEcho("呼叫家里人", [said], 1000 + 1000)).toBe(false); // 不足 6 字不拦(靠文案不含指令词)
+  });
 
   it("TS 与 Python 的 IK 结果一致", () => {
     const pose = waypoint("P1").pose;

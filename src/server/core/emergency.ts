@@ -36,7 +36,7 @@ export function resolveEmergencyCall(e: Engine, callId: string, action: "cancel"
   if (call.status !== "triggered") return { ok: false, code: "conflict", message: `该呼叫已是 ${call.status}` };
   // 家属/护理端可处理任何呼叫; 老人自己只能撤销"自己要求的"呼叫(沉默触发的拨号一旦发出, 需家属确认)
   const elderCancelOwn = action === "cancel" && call.trigger === "accepted" && ["voice", "screen", "page"].includes(source);
-  if (source !== "family" && source !== "caregiver" && !elderCancelOwn) return { ok: false, code: "invalid", message: "只有家属/护理端可以处理呼叫" };
+  if (source !== "family" && source !== "caregiver" && !elderCancelOwn) return { ok: false, code: "invalid", message: "这条呼叫只有家属/护理端能处理" };
   call.status = action === "cancel" ? "cancelled" : "handled";
   call.resolvedAt = e.now;
   call.resolvedBy = source;

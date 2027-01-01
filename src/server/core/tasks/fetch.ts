@@ -10,13 +10,14 @@ const nameOf = (t: Task) => item(t.data.itemId!)!.name;
 
 export function createFetchTask(e: Engine, itemId: string): CommandResult {
   const it = item(itemId);
-  if (!it || !it.enabled) return { ok: false, code: "unsupported", message: "目前只能拿固定位置的遥控器、小水杯和手帕纸" };
+  if (!it || !it.enabled) return { ok: false, code: "unsupported", message: "目前只支持固定位置的遥控器、小水杯和手帕纸" };
   const dup = e.openTasks("fetch")[0];
-  if (dup) return { ok: false, code: "conflict", message: `正在处理取${nameOf(dup)}的任务`, taskId: dup.id };
+  if (dup) return { ok: false, code: "conflict", message: `正在办${nameOf(dup)}这件事, 请稍候`, taskId: dup.id };
   const onTray = e.s.robot.tray;
-  if (onTray && onTray !== itemId) return { ok: false, code: "conflict", message: `托盘上还有${item(onTray)!.name}, 请先取走(可以说"拿到了")` };
+  if (onTray && onTray !== itemId) return { ok: false, code: "conflict", message: `托盘上还有${item(onTray)!.name}, 请先把上面的东西交给家里人, 我再来帮您` };
   const t = e.createTask("fetch", { itemId, navRetry: 0, redock: 0, detectRetry: 0, graspRetry: 0 });
-  e.say(e.openTasks("emergency").length || e.openTasks("med_remind").length ? `好的, 忙完手头的事就去拿${it.name}。` : `好的, 我去拿${it.name}。`);
+  // 播报里动词不与物品名相邻(如"去拿遥控器"): 否则麦克风回声会再下一次取物指令
+  e.say(e.openTasks("emergency").length || e.openTasks("med_remind").length ? `好嘞, 忙完手头的事就去办${it.name}这件事。` : `好嘞, 这就去办${it.name}这件事。`);
   return { ok: true, message: `开始取${it.name}`, taskId: t.id };
 }
 
@@ -78,7 +79,7 @@ function arriveCheck(e: Engine, t: Task, r: ActionResult) {
 
 function ask(e: Engine, t: Task) {
   const it = item(t.data.itemId!)!;
-  e.say(`我看到一个${it.color_name}${it.name}, 是这个吗?`);
+  e.say(`我看到一个${it.color_name}${it.name}, 是您要的那件吗?`); // 不说"是这个吗": 回声截到"是这个"等于替老人确认
   e.screen("请确认", [`${it.color_name}${it.name}`, "请说“是”或“不是”"]);
 }
 
@@ -123,7 +124,7 @@ export const fetch: TaskHandler = {
         e.say("没抓稳, 我再试一次。");
         return act(e, t, "grasp", "grasp");
       }
-      fail(e, t, `我拿不到, 请把${nameOf(t)}放到托盘旁。`);
+      fail(e, t, `这个我抓不住, 请把${nameOf(t)}放到托盘旁。`);
     } else if (a.kind === "place_tray") {
       if (!r.success) return fail(e, t, "放到托盘时出错, 请人工协助。");
       if (t.phase === "unload") return begin(e, t);
@@ -138,7 +139,7 @@ export const fetch: TaskHandler = {
     const waited = (e.now - t.phaseSince) / 1000;
     if (t.phase === "confirm") {
       if (waited >= e.s.rules.fetchConfirmTimeoutS) {
-        e.say("没有收到确认, 我先不拿了。");
+        e.say("没有收到确认, 这件东西我先不去动。");
         e.finish(t, "cancelled", "确认超时");
         maybeReturnHome(e);
       } else if (waited >= e.s.rules.fetchConfirmTimeoutS / 2 && !t.data.reasked) {
@@ -147,7 +148,7 @@ export const fetch: TaskHandler = {
       }
     } else if (t.phase === "handover" && waited >= e.s.rules.handoverTimeoutS) {
       // 没人取走就留在沙发旁等, 不带着东西离开; 高优先级任务仍可打断
-      e.say(`${nameOf(t)}还在托盘上, 请记得拿走。`);
+      e.say(`${nameOf(t)}还在托盘上, 请及时交给家里人。`);
       e.finish(t, "done", "delivered_waiting_pickup");
     }
   },
@@ -155,10 +156,10 @@ export const fetch: TaskHandler = {
 
 export function confirmFetch(e: Engine, yes: boolean): CommandResult {
   const t = e.activeTask();
-  if (!t || t.kind !== "fetch" || t.phase !== "confirm") return { ok: false, code: "conflict", message: "现在没有等待确认的取物" };
+  if (!t || t.kind !== "fetch" || t.phase !== "confirm") return { ok: false, code: "conflict", message: "现在没有等您点头的事情" };
   if (yes) act(e, t, "grasp", "grasp");
   else {
-    e.say("好的, 那我不拿了。");
+    e.say("好嘞, 那我不去动它了。");
     e.finish(t, "cancelled", "user_rejected");
     maybeReturnHome(e);
   }
@@ -169,7 +170,7 @@ export function itemTaken(e: Engine): CommandResult {
   const had = e.s.robot.tray;
   if (!had) return { ok: false, code: "conflict", message: "托盘上没有物品" };
   e.s.robot.tray = null;
-  e.say("好的, 不客气。");
+  e.say("好嘞, 不客气。");
   e.event("item_taken", { itemId: had });
   // 取物任务即使正处于挂起状态, 也要结束, 否则恢复后会重复去拿
   const t = e.openTasks("fetch").find((x) => x.data.itemId === had);

@@ -7,6 +7,7 @@ import { planNav, poseAt } from "./nav";
 import { handlers } from "./tasks";
 import { createMedTask } from "./tasks/medication";
 import type { ActionKind, ActionResult, Alert, EngineState, Effect, Notification, RobotAction, Task, TaskData, TaskKind } from "./types";
+import { speechRisk } from "./voice";
 
 export const STEP_MS = 500;
 
@@ -36,6 +37,13 @@ export class Engine {
   }
 
   say(text: string, priority: "normal" | "urgent" = "normal") {
+    // 回声防线的最后一道闸: 文案里的 2–5 字片段能命中指令时拒绝播报(只记事件), 麦克风不会把自己的话当成指令。
+    // 源码层的文案由 tests/speech_scan.test.ts 逐条审计, 这里只兜动态拼接的文案; 正常运行不应出现 say_blocked。
+    const risky = speechRisk(text);
+    if (risky.length) {
+      this.event("say_blocked", { text, risky, priority });
+      return;
+    }
     // 3 秒内同一句话不重复播报
     const last = this.s.recentSays.at(-1);
     if (last?.text === text && this.now - last.at < 3000) return;

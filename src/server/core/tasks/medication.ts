@@ -59,7 +59,7 @@ export const medication: TaskHandler = {
       log(e, t, "escalated", { escalatedAt: e.now });
       e.s.escalatedMeds = [...e.s.escalatedMeds.slice(-9), { taskId: t.id, elderId: t.data.elderId!, scheduleId: t.data.scheduleId ?? null, at: e.now }];
       e.notify({ kind: "med_unconfirmed", level: "warning", audience: "both", title: `未确认服药 ${t.data.elderId}`, body: `${t.data.medName} 提醒两次后仍未确认。`, elderId: t.data.elderId!, deviceId: null, relatedId: t.id, fields: { medName: t.data.medName, slot: t.data.slot } });
-      e.say("我先告诉家属一声, 吃过之后也可以告诉我。");
+      e.say("我先告诉家属一声, 吃过之后再来告诉我一声也行。");
       e.finish(t, "done", "escalated");
       maybeReturnHome(e);
     } else if (waited >= e.s.rules.medRemindAgainS && !t.data.remindedAgain) {
@@ -83,19 +83,19 @@ export function ackMed(e: Engine, taskId: string | null, response: "taken" | "re
       e.s.escalatedMeds = e.s.escalatedMeds.filter((m) => m !== late);
       e.fx.push({ t: "medLog", log: { ...late, state: "escalated", ackedAt: e.now, ackSource: source } });
       e.notify({ kind: "med_late_confirm", level: "info", audience: "both", title: `事后确认服药 ${late.elderId}`, body: "此前未确认的服药提醒, 老人已补充确认。", elderId: late.elderId, deviceId: null, relatedId: late.taskId, fields: {} });
-      e.say("好的, 已经补记下来了。");
+      e.say("好嘞, 已经补记下来了。");
       return { ok: true, message: "已记录事后确认", taskId: late.taskId, late: true };
     }
     return { ok: false, code: "not_found", message: "现在没有待确认的服药提醒" };
   }
   if (response === "taken") {
     log(e, t, "confirmed", { ackedAt: e.now, ackSource: source });
-    e.say("好的, 已经记录您吃过药了。");
+    e.say("好嘞, 已经记下来了。");
     e.finish(t, "done", "confirmed");
   } else {
     log(e, t, "refused", { ackedAt: e.now, ackSource: source });
     e.notify({ kind: "med_refused", level: "warning", audience: "both", title: `拒绝服药 ${t.data.elderId}`, body: `${t.data.medName}: 老人表示不吃, 请人工跟进。`, elderId: t.data.elderId!, deviceId: null, relatedId: t.id, fields: { medName: t.data.medName } });
-    e.say("好的, 我会告诉家属。用药问题请和医生或家人确认。");
+    e.say("好嘞, 我会告诉家属。用药问题请和医生或家人确认。");
     e.finish(t, "done", "refused");
   }
   maybeReturnHome(e);
