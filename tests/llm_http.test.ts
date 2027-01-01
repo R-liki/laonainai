@@ -102,11 +102,11 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
     expect(await setMode("mock")).toMatchObject({ enabled: true, mode: "mock", provider: "mock", mockQueued: 0, allowCritical: false });
     await reset();
     expect((await script({ kind: "intent", response: '{"intent":"start_patrol","confidence":0.95}' })).body.mockQueued).toBe(1);
-    const r = await post("voice", { text: "去把家里检查一遍" }); // 规则认不出
+    const r = await post("voice", { text: "帮我看看家里有没有什么情况" }); // 规则认不出(parseIntent → unknown; 原样板"去把家里检查一遍"现在规则自己认得出)
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, intent: "start_patrol", message: "巡检已排入任务(1 圈)" });
     expect((await state()).activeTask).toMatchObject({ kind: "patrol", status: "running" });
-    expect(await lastEvent("voice_in")).toMatchObject({ text: "去把家里检查一遍", intent: "start_patrol", via: "llm_override", llmIntent: "start_patrol", llmConfidence: 0.95, reconcile: "override" });
+    expect(await lastEvent("voice_in")).toMatchObject({ text: "帮我看看家里有没有什么情况", intent: "start_patrol", via: "llm_override", llmIntent: "start_patrol", llmConfidence: 0.95, reconcile: "override" });
     expect((await get("llm")).mockQueued).toBe(0); // 用完出队
     expect(await events("llm_plan_rejected")).toEqual([]); // 引擎侧没有拒绝这笔改判
 
@@ -125,7 +125,7 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
     expect((await script({ kind: "intent", response: '{"intent":"start_patrol","confidence":0.9}', times: 2 })).body.mockQueued).toBe(2);
     await script({ kind: "chat", response: '{"reply":"好嘞。"}' });
     expect((await get("llm")).mockQueued).toBe(3);
-    const says = async () => (await post("voice", { text: "去把家里检查一遍" })).body.message;
+    const says = async () => (await post("voice", { text: "帮我看看家里有没有什么情况" })).body.message;
     await reset();
     expect(await says()).toContain("巡检"); // 消费第 1 条 intent 脚本
     expect((await get("llm")).mockQueued).toBe(2);
@@ -215,7 +215,7 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
 
     await reset();
     await script({ kind: "intent", response: '{"intent":"start_patrol","confidence":0.69}' }); // 规则没认出来也要 ≥ 0.7
-    const low = await post("voice", { text: "去把家里检查一遍" });
+    const low = await post("voice", { text: "帮我看看家里有没有什么情况" });
     expect(low.status).toBe(200);
     expect(low.body).toMatchObject({ ok: true, intent: "unknown", message: "我在呢。" }); // 仍是 unknown → 聊天分支
     expect(openTasks(await state())).toEqual([]);
@@ -429,7 +429,7 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
     // 关闭时 mock 脚本不生效: 原样留在队列里, 没有被消费
     await reset();
     await script({ kind: "intent", response: '{"intent":"start_patrol","confidence":0.99}' });
-    expect((await post("voice", { text: "去把家里检查一遍" })).status).toBe(422);
+    expect((await post("voice", { text: "帮我看看家里有没有什么情况" })).status).toBe(422);
     expect((await get("llm")).mockQueued).toBe(1);
     await clearMock();
   });

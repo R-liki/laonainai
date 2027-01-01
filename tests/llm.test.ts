@@ -252,10 +252,10 @@ describe("引擎侧防御与事件落库", () => {
 
   it("LLM 改判普通意图 → 建任务, voice_in 带 via", () => {
     const e = make();
-    const r = handleVoicePlan(e, "去把家里检查一遍", plan("start_patrol", { llm: { intent: "start_patrol", confidence: 0.9 }, reason: "override" }));
+    const r = handleVoicePlan(e, "帮我看看家里有没有什么情况", plan("start_patrol", { llm: { intent: "start_patrol", confidence: 0.9 }, reason: "override" }));
     expect(r).toMatchObject({ ok: true, intent: "start_patrol" });
     expect(e.openTasks("patrol")).toHaveLength(1);
-    expect(events(e, "voice_in")[0]).toMatchObject({ text: "去把家里检查一遍", intent: "start_patrol", via: "llm_override", llmConfidence: 0.9, reconcile: "override" });
+    expect(events(e, "voice_in")[0]).toMatchObject({ text: "帮我看看家里有没有什么情况", intent: "start_patrol", via: "llm_override", llmConfidence: 0.9, reconcile: "override" });
     expect(events(e, "llm_plan_rejected")).toHaveLength(0);
   });
 
@@ -416,11 +416,12 @@ describe("服务层(默认关闭 / mock / 出错回退)", () => {
   it("mock: 默认应答(认不出) → 规则; 脚本 → 改判; 不合法输出 → 规则", async () => {
     const s = new LlmService(mockSettings());
     expect(s.status()).toMatchObject({ enabled: true, mode: "mock", provider: "mock", mockQueued: 0 });
-    expect(await s.intent("去把家里检查一遍")).toMatchObject({ intent: "unknown", source: "llm", reason: "agree", llm: { intent: "unknown", confidence: 0.1 } }); // 都认不出 = 一致
+    // 样板句 parseIntent → unknown(规则认不出)
+    expect(await s.intent("帮我看看家里有没有什么情况")).toMatchObject({ intent: "unknown", source: "llm", reason: "agree", llm: { intent: "unknown", confidence: 0.1 } }); // 都认不出 = 一致
     expect(await s.intent("巡检")).toMatchObject({ intent: "start_patrol", source: "rule", reason: "llm_unknown" }); // LLM 认不出, 规则认得出
     s.scriptMock({ kind: "intent", response: '{"intent":"start_patrol","confidence":0.93}' });
     expect(s.status().mockQueued).toBe(1);
-    expect(await s.intent("去把家里检查一遍")).toMatchObject({ intent: "start_patrol", source: "llm_override", llm: { intent: "start_patrol", confidence: 0.93 } });
+    expect(await s.intent("帮我看看家里有没有什么情况")).toMatchObject({ intent: "start_patrol", source: "llm_override", llm: { intent: "start_patrol", confidence: 0.93 } });
     s.scriptMock({ response: "我乱写的", times: 2 });
     expect(await s.intent("巡检")).toMatchObject({ intent: "start_patrol", source: "rule", fallback: "llm_invalid_output" });
     s.setMode("off");
@@ -525,12 +526,16 @@ describe("OpenAI 兼容客户端", () => {
 
 describe("20 条改写指令: 规则基线 vs 带 LLM(mock 脚本)", () => {
   // [改写说法, 期望意图, 期望物品]
+  // 其中 4 条是留给 LLM 的"规则认不出 / 认错"样板(npx tsx 实测 parseIntent):
+  //   "帮我看看家里有没有什么情况" → unknown; "你回你自己待的地方去吧" → unknown; "刚才那句没听明白" → unknown;
+  //   "东西我已经拿在手上了" → fetch_unsupported(认错: 命中动词"拿"被当成取物请求)。
+  // 原先的样板"去把家里检查一遍""你回到起点那里待命""能再说一次吗""东西我已经从托盘上取走了"现在规则自己认得出, 见 tests/engine.test.ts。
   const CASES: [string, VoicePlan["intent"], string?][] = [
     ["麻烦把遥控器拿过来", "fetch", "remote"], ["那个黑色的遥控器帮我拿一下", "fetch", "remote"], ["帮我把水杯递给我", "fetch", "cup"],
     ["我想用纸巾, 帮我拿一下", "fetch", "tissue_pack"], ["遥控器在那边, 帮我取过来", "fetch", "remote"], ["水杯太远了, 给我递一下", "fetch", "cup"],
-    ["开始巡逻一圈", "start_patrol"], ["你出去转一圈看看", "start_patrol"], ["去把家里检查一遍", "start_patrol"],
-    ["回到充电的地方去", "go_home"], ["你先回去吧", "go_home"], ["你回到起点那里待命", "go_home"],
-    ["刚才你说什么", "repeat"], ["能再说一次吗", "repeat"], ["东西我已经从托盘上取走了", "taken"], ["等会儿再吃药, 现在还不饿", "med_not_yet"],
+    ["开始巡逻一圈", "start_patrol"], ["你出去转一圈看看", "start_patrol"], ["帮我看看家里有没有什么情况", "start_patrol"],
+    ["回到充电的地方去", "go_home"], ["你先回去吧", "go_home"], ["你回你自己待的地方去吧", "go_home"],
+    ["刚才你说什么", "repeat"], ["刚才那句没听明白", "repeat"], ["东西我已经拿在手上了", "taken"], ["等会儿再吃药, 现在还不饿", "med_not_yet"],
     ["没事啦, 我挺好的", "health_ok"], ["我不吃这个药", "med_refuse"], ["先别去拿水杯了", "cancel"], ["我有点头晕, 想躺一会儿", "unwell"],
   ];
   const hit = (text: string, intent: VoicePlan["intent"], item: string | undefined, p: { intent: string; itemId?: string }) => p.intent === intent && (intent !== "fetch" || p.itemId === item);
@@ -538,7 +543,7 @@ describe("20 条改写指令: 规则基线 vs 带 LLM(mock 脚本)", () => {
 
   it("规则基线: 认不出的正是 LLM 要补的那几句(16/20)", () => {
     expect(CASES.length).toBe(20);
-    expect(ruleMisses().map((c) => c[0])).toEqual(["去把家里检查一遍", "你回到起点那里待命", "能再说一次吗", "东西我已经从托盘上取走了"]);
+    expect(ruleMisses().map((c) => c[0])).toEqual(["帮我看看家里有没有什么情况", "你回你自己待的地方去吧", "刚才那句没听明白", "东西我已经拿在手上了"]);
   });
 
   it("LLM 给出正确结构化输出 → 20/20(改判的都是普通意图)", async () => {

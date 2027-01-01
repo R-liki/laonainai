@@ -902,3 +902,96 @@ describe("语音意图与运动学", () => {
     expect(graspable({ ...ITEMS[0], yaw_deg: 0 }, waypoint("P1").pose).ok).toBe(false);
   });
 });
+
+// 普通意图的口语补充(规则基线增强): LLM 关闭时也要认得出 tools/llm_paraphrases.json 里原先标"规则认不出 / 认错"的 10 句。
+// 每条新说法都配了边界句; 标“已知误判 / 漏判”的是权衡后接受的行为 —— 改规则时不要悄悄变掉, 变了就同步 voice.ts 注释与数据集 note。
+describe("普通意图口语补充(规则解析, 不依赖 LLM)", () => {
+  it.each([
+    // 复述: 再说一次 / 再讲一次 / 重复一遍 / 重复一下。“我再说一遍…”是老人在强调, 不算; “你跟我再说一遍”的“我”是介词宾语, 算
+    ["能再说一次吗", "repeat"], ["麻烦重复一下刚才的话", "repeat"], ["再讲一次", "repeat"], ["你重复一遍", "repeat"], ["你跟我再说一遍", "repeat"], ["跟我说一遍", "repeat"],
+    ["再说", "unknown"], ["重复", "unknown"], ["重复吃药了怎么办", "unknown"], ["我重复一遍", "unknown"],
+    ["我再说一遍, 帮我拿遥控器", "fetch"], ["我再说一次, 我不要吃药", "med_refuse"],
+    // 回位: 回到/回 + 起点 + 那/吧/去/待/等/歇; 回/回到 + 你/您 + 位置/位子/座位/地方/老地方/那儿/那里/那边
+    ["你回到起点那里待命", "go_home"], ["回你的位置待着", "go_home"], ["回你原来的位置", "go_home"], ["回你自己的地方待着", "go_home"], ["回您那里去", "go_home"],
+    // 裸“回到起点”与两处回位 / 回起点失败播报的片段不能命中(回声): speech_scan 审计与 fuzz 的 say_blocked 不变量也会拦
+    ["回到起点", "unknown"], ["好嘞, 稍后我回到起点。", "unknown"], ["回起点这一步没成功, 请人工协助。", "unknown"], ["回到出发点待命", "unknown"],
+    ["你回你的, 我走我的", "unknown"], ["我回你那儿", "unknown"], ["回到起点再出发", "unknown"],
+    // 取走: 取走了 / 取出来了, 带“了”的完成体; 没有“了”的是请求, 仍走取物判断
+    ["东西我已经从托盘上取走了", "taken"], ["东西我已经取出来了", "taken"], ["药我已经取出来了", "taken"],
+    ["请取走托盘上的东西", "fetch_unsupported"], ["你把托盘上的东西取走", "fetch_unsupported"], ["你帮我取出来", "fetch_unsupported"],
+    ["我还没取走", "med_not_yet"], ["药取出来了, 现在不吃", "med_refuse"],
+    // 巡检: 检查一遍(后面不跟“了”); 走一圈看看(排除“我 + 3 字以内”)
+    ["去把家里检查一遍", "start_patrol"], ["帮我检查一遍家里", "start_patrol"], ["在家里走一圈看看有没有什么情况", "start_patrol"], ["你走一圈看看", "start_patrol"],
+    ["医生给我检查了一遍, 说没事", "health_ok"], ["我刚检查了一遍", "unknown"], ["检查一下家里", "unknown"],
+    ["我走一圈就回来", "unknown"], ["我出去走一圈看看", "unknown"], ["走一圈", "unknown"],
+    // 推迟吃药: 过一会儿(再吃); 句首“过一会儿”后面跟着拿/取/递/送/过来是交代机器人的事, 不算
+    ["过一会儿再吃", "med_not_yet"], ["过一会儿", "med_not_yet"], ["过会儿再吃", "med_not_yet"], ["我过一会儿就吃", "med_not_yet"],
+    ["过一会儿你把遥控器拿来", "fetch"], ["过一会儿你过来一下", "unknown"], ["一会儿再吃", "unknown"],
+  ])("口语补充“%s” → %s", (text, intent) => expect(parseIntent(text).intent).toBe(intent));
+
+  // 权衡后接受的行为(每条都有对应的不命中写法, 见 voice.ts 注释)
+  it("已知误判 / 漏判(接受, 防止悄悄变化)", () => {
+    // 误判: 否定回位仍算回位(与既有“别回去”一致); 老人讲别的带“了”的取走也当 taken(托盘空时只是 409); 句首“过一会儿”泛指“待会儿”
+    expect(parseIntent("别回你的位置").intent).toBe("go_home");
+    expect(parseIntent("快递已经被取走了").intent).toBe("taken");
+    expect(parseIntent("过一会儿再说").intent).toBe("med_not_yet");
+    // 漏判: “帮我走一圈看看”被第一人称排除误伤(“我”紧挨着); 留给 LLM / 提示
+    expect(parseIntent("帮我走一圈看看").intent).toBe("unknown");
+  });
+
+  it("留给 LLM 的说法: 规则认不出或认错(tests/llm.test.ts 的样板句)", () => {
+    expect(parseIntent("能不能把遥控器给我").intent).toBe("unknown");
+    expect(parseIntent("帮我看看家里有没有什么情况").intent).toBe("unknown");
+    expect(parseIntent("你回你自己待的地方去吧").intent).toBe("unknown");
+    expect(parseIntent("刚才那句没听明白").intent).toBe("unknown");
+    expect(parseIntent("东西我已经拿在手上了").intent).toBe("fetch_unsupported");
+  });
+
+  const start = (e: Engine) => expect(handleVoice(e, "帮我拿遥控器")).toMatchObject({ ok: true, intent: "fetch" });
+  const deliver = (e: Engine) => {
+    expect(until(e, () => phase(e, "fetch") === "confirm")).toBe(true);
+    handleVoice(e, "是的");
+    expect(until(e, () => phase(e, "fetch") === "handover")).toBe(true);
+    expect(e.s.robot.tray).toBe("remote");
+  };
+
+  it.each([["再讲一次"], ["麻烦重复一下刚才的话"], ["能再说一次吗"]])("复述口语“%s”复述上一句", (text) => {
+    const e = make();
+    e.say("这句是上一句播报。");
+    expect(handleVoice(e, text)).toMatchObject({ ok: true, intent: "repeat", message: "这句是上一句播报。" });
+    expect(said(e).filter((t) => t === "这句是上一句播报。")).toHaveLength(2);
+  });
+
+  it.each([["东西我已经从托盘上取走了"], ["东西我已经取出来了"]])("取走口语“%s”结束递送并回位; 托盘空时 409", (text) => {
+    const e = make();
+    start(e);
+    deliver(e);
+    expect(handleVoice(e, text)).toMatchObject({ ok: true, intent: "taken" });
+    expect(finished(e, "fetch")!.result).toBe("delivered");
+    expect(e.openTasks("return_home")).toHaveLength(1);
+    expect(e.s.robot.tray).toBeNull();
+    expect(handleVoice(e, text)).toMatchObject({ ok: false, code: "conflict" });
+  });
+
+  it("巡检 / 回位口语建任务; 过去式与老人自己出去走不建任务", () => {
+    const e = make();
+    expect(handleVoice(e, "去把家里检查一遍")).toMatchObject({ ok: true, intent: "start_patrol" });
+    expect(e.openTasks("patrol")).toHaveLength(1);
+    expect(handleVoice(e, "在家里走一圈看看有没有什么情况")).toMatchObject({ ok: false, code: "conflict" }); // 已在巡检, 不重复建
+    expect(handleVoice(e, "取消")).toMatchObject({ ok: true });
+    expect(handleVoice(e, "你回到起点那里待命")).toMatchObject({ ok: true, intent: "go_home" });
+    expect(e.openTasks("return_home")).toHaveLength(1);
+    for (const text of ["我刚检查了一遍", "我出去走一圈看看", "回到起点"]) expect(handleVoice(e, text), text).toMatchObject({ ok: false, code: "unknown_intent" });
+    expect(e.openTasks("patrol")).toHaveLength(0);
+  });
+
+  it("推迟吃药口语“过一会儿”: 有待确认提醒时等一等, 没有时 404; “过一会儿你帮我拿…”仍是取物", () => {
+    const e = make();
+    expect(triggerMed(e, "A02").ok).toBe(true);
+    expect(until(e, () => phase(e, "med_remind") === "waiting")).toBe(true);
+    expect(handleVoice(e, "过一会儿再吃")).toMatchObject({ ok: true, intent: "med_not_yet", message: "好嘞, 您慢慢来, 我等您。" });
+    const f = make();
+    expect(handleVoice(f, "过一会儿")).toMatchObject({ ok: false, code: "not_found" });
+    expect(handleVoice(f, "过一会儿你把遥控器拿来")).toMatchObject({ ok: true, intent: "fetch" });
+  });
+});

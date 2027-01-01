@@ -72,7 +72,7 @@ open http://127.0.0.1:3000/login
 # LLM(默认关闭): 运行期切到 mock 演示"规则认不出的说法被 LLM 认出"; 没有真实密钥时只演示 mock, 真实模型需在 .env 配置后重启
 post llm '{"mode":"mock"}'
 post llm/mock '{"kind":"intent","response":"{\"intent\":\"start_patrol\",\"confidence\":0.95}"}'
-post voice '{"text":"去把家里检查一遍"}'          # 规则认不出 → LLM 改判普通意图 → 开始巡检
+post voice '{"text":"帮我看看家里有没有什么情况"}' # 规则认不出 → LLM 改判普通意图 → 开始巡检
 get events?type=voice_in&limit=5                   # 事件带 via=llm_override / reconcile=override
 post voice '{"text":"不需要"}'                     # 关键意图: LLM 说什么都不算(没脚本 → 默认应答被否决)
 post llm '{"mode":"off"}'                          # 演完务必关掉
