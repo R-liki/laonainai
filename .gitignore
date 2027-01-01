@@ -1,0 +1,27 @@
+node_modules/
+.next/
+logs/
+__pycache__/
+*.tsbuildinfo
+next-env.d.ts
+.env
+.env*.local
+
+# ROS 2 工作区构建产物
+home_care_ws/build/
+home_care_ws/install/
+home_care_ws/log/
+
+# 内嵌 PostgreSQL 数据目录与 Python 虚拟环境
+.pgdata/
+.venv/
+
+# 模型/权重下载缓存(提交转换后的模型, 不提交原始压缩包)
+*.tar.bz2
+*.tar.gz
+*.zip
+
+# 工具与会话文件
+.zcode/
+*.log
+.DS_Store

@@ -1,0 +1,97 @@
+// 随机操作序列 + 安全不变量。任何失败都带种子与步号, 可复现。
+import { describe, expect, it } from "vitest";
+import { BAND_MODES } from "../src/server/core/bracelet";
+import * as C from "../src/server/core/commands";
+import { Engine } from "../src/server/core/engine";
+import { ackAlert } from "../src/server/core/health";
+import { LAYOUT } from "../src/server/core/layout";
+import { ackMed } from "../src/server/core/tasks/medication";
+
+const PHRASES = ["帮我拿遥控器", "帮我拿水杯", "帮我拿手帕纸", "是", "不是", "好的", "我没事", "不舒服", "我吃了", "我不吃", "取消", "停下", "拿到了", "呼叫帮助", "取消呼叫", "巡检", "回去充电", "再说一遍", "急停", "嗯"];
+
+function clearance(x: number, y: number) {
+  return Math.min(...LAYOUT.obstacles.map((b) => Math.hypot(Math.max(b[0] - x, 0, x - b[1]), Math.max(b[2] - y, 0, y - b[3]))));
+}
+
+function rng(seed: number) {
+  return () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+}
+
+function randomAction(e: Engine, r: () => number) {
+  const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)];
+  const roll = r();
+  if (roll < 0.35) C.handleVoice(e, pick(PHRASES));
+  else if (roll < 0.52) C.setBand(e, pick(BAND_MODES), pick(["A01", "A02"]));
+  else if (roll < 0.66) C.setBand(e, "normal", pick(["A01", "A02"]));
+  else if (roll < 0.72) C.triggerMed(e, pick(["A01", "A02"]));
+  else if (roll < 0.76) ackMed(e, null, r() < 0.8 ? "taken" : "refused", "screen");
+  else if (roll < 0.83) {
+    const a = pick(Object.values(e.s.alerts));
+    if (a) ackAlert(e, a.id, pick(["screen", "caregiver"] as const), r() < 0.8 ? "resume" : "cancel");
+  } else if (roll < 0.86) C.setEstop(e, !e.s.robot.estop);
+  else if (roll < 0.9) C.setFaults(e, pick([{ navFail: 2 }, { graspFail: 2 }, { detectFail: 2 }, { arrivalErrorM: 0.12, arrivalErrorTimes: 2 }]));
+  else if (roll < 0.94) C.taskCommand(e, { action: pick(["start_patrol", "start_fetch", "return_home", "cancel"] as const) });
+  else if (roll < 0.97) C.ingestSample(e, { deviceId: pick(["A01", "A02"]), hr: pick([70, 140, 0, null]), spo2: pick([97, 85, null]), battery: pick([80, 5]), link: pick(["online", "offline"] as const), wearing: r() < 0.9 });
+  e.schedule();
+}
+
+function invariants(e: Engine, where: string) {
+  const { robot: r, tasks, alerts, monitors, activeTaskId, clock, rules } = e.s;
+  const fail = (what: string) => expect.fail(`${where}: ${what}`);
+  if (r.action?.kind === "navigate" && !["safe", "holding_safe"].includes(r.arm)) fail(`带臂移动 arm=${r.arm}`);
+  if (r.estop && r.action) fail(`急停中仍有动作 ${r.action.kind}`);
+  if (clearance(r.x, r.y) < 0.2) fail(`机器人进入障碍物 (${r.x.toFixed(2)}, ${r.y.toFixed(2)})`);
+  if (r.holding && r.holding === r.tray) fail("同一物品同时在夹爪和托盘");
+  if (activeTaskId && !tasks[activeTaskId]) fail("活动任务不存在");
+  if (Object.values(tasks).filter((t) => t.status === "running").length > 1) fail("多个任务同时运行");
+  const active = activeTaskId ? tasks[activeTaskId] : null;
+  if (!r.estop && active && active.kind !== "emergency" && Object.values(tasks).some((t) => t.kind === "emergency")) fail("紧急任务未抢占");
+  for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && !Object.values(tasks).some((t) => t.kind === "emergency" && t.data.alertId === a.id)) fail(`待确认告警没有紧急任务 ${a.id}`);
+  for (const a of Object.values(alerts)) if (a.state === "pending_confirm" && clock.now - a.promptedAt > rules.ackTimeoutS * 1000 + 500) fail(`告警超时未升级 ${a.id}`);
+  for (const m of Object.values(monitors)) if (m.activeAlertId && !alerts[m.activeAlertId]) fail("监测器指向已结束告警");
+  for (const a of Object.values(alerts)) if (a.type === "vital_abnormal" && monitors[a.deviceId!].activeAlertId !== a.id) fail(`告警失联 ${a.id}`);
+}
+
+describe("随机压力(第 4 轮审查)", () => {
+  it("150 个种子 × 1500 步, 不变量始终成立且最终可收敛", () => {
+    const reached = new Set<string>();
+    for (let seed = 1; seed <= 150; seed++) {
+      const r = rng(seed);
+      const e = new Engine(C.initialState(seed, "manual", 0));
+      // 打断密度分三档, 保证既有高频抢占, 也能走到抓取/递送等深层阶段
+      const rate = [0.008, 0.025, 0.08][seed % 3];
+      for (let i = 0; i < 1500; i++) {
+        if (r() < rate) randomAction(e, r);
+        if (r() < 0.004) C.taskCommand(e, { action: "start_fetch", item: ["remote", "cup", "tissue_pack"][seed % 3] });
+        if (e.activeTask()?.phase === "confirm" && r() < 0.15) C.handleVoice(e, "是");
+        if (e.s.robot.tray && r() < 0.01) C.handleVoice(e, "拿到了");
+        if (e.s.robot.estop && r() < 0.05) C.setEstop(e, false);
+        e.step();
+        invariants(e, `seed=${seed} step=${i}`);
+        for (const f of e.fx) if (f.t === "taskEvent" && f.event === "phase") reached.add(String((f.detail as { phase: string }).phase));
+        e.fx = [];
+      }
+      // 收敛: 解除急停、恢复读数、护理端处理告警、逐一回应提问, 队列必须清空
+      C.setEstop(e, false);
+      C.setBand(e, "normal", "A01");
+      C.setBand(e, "normal", "A02");
+      C.setFaults(e, { navFail: 0, graspFail: 0, detectFail: 0, arrivalErrorM: null, arrivalErrorTimes: 0 });
+      for (let i = 0; i < 1600 && (Object.keys(e.s.tasks).length || Object.keys(e.s.alerts).length); i++) {
+        for (const a of Object.values(e.s.alerts)) if (a.state !== "handled") ackAlert(e, a.id, "caregiver");
+        const t = e.activeTask();
+        if (t?.kind === "fetch" && t.phase === "confirm") C.handleVoice(e, "是");
+        if (t?.kind === "med_remind" && t.phase === "waiting") ackMed(e, null, "taken", "screen");
+        if (e.s.robot.tray) e.s.robot.tray = null;
+        e.step();
+        invariants(e, `seed=${seed} drain=${i}`);
+        e.fx = [];
+      }
+      expect({ seed, tasks: Object.values(e.s.tasks).map((t) => `${t.kind}:${t.status}:${t.phase}`), alerts: Object.values(e.s.alerts).map((a) => a.state) }).toEqual({ seed, tasks: [], alerts: [] });
+    }
+    // 防止随机测试"空转": 深层阶段必须真的走到过
+    for (const phase of ["confirm", "grasp", "place_tray", "stow", "nav_p2", "handover", "securing", "dwell", "waiting"]) expect([...reached]).toContain(phase);
+  });
+});

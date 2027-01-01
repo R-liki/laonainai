@@ -1,0 +1,305 @@
+// 手环健康告警状态机。状态(normal/warn/alert/device)与严重度(mild/urgent)是两个独立维度。
+import type { Engine } from "./engine";
+import { describeLocation } from "./layout";
+import type { AckSource, Alert, CommandResult, DeviceIssue, Monitor, Sample, Severity } from "./types";
+
+const ISSUE_TEXT: Record<DeviceIssue, string> = { offline: "手环离线", not_worn: "手环未佩戴", invalid_data: "手环数据无效" };
+export const ELDER_SOURCES: AckSource[] = ["voice", "screen", "page"];
+const CLOSED_FOR_ROBOT = ["confirmed", "handled", "recovered", "closed"];
+
+export function classify(e: Engine, s: Sample): "normal" | Severity {
+  const { mild, urgent } = e.s.rules;
+  const hr = s.hr!;
+  const spo2 = s.spo2!;
+  if (hr > urgent.hrHigh || hr < urgent.hrLow || spo2 < urgent.spo2Low) return "urgent";
+  if (hr > mild.hrHigh || hr < mild.hrLow || spo2 < mild.spo2Low) return "mild";
+  return "normal";
+}
+
+function deviceIssueOf(e: Engine, s: Sample): DeviceIssue | null {
+  const { hrValid, spo2Valid } = e.s.rules;
+  if (s.link === "offline") return "offline";
+  if (!s.wearing) return "not_worn";
+  if (s.hr == null || s.spo2 == null || s.hr < hrValid[0] || s.hr > hrValid[1] || s.spo2 < spo2Valid[0] || s.spo2 > spo2Valid[1]) return "invalid_data";
+  return null;
+}
+
+function resetStreak(m: Monitor) {
+  m.abnormalSince = null;
+  m.abnormalCount = 0;
+  m.urgentSince = null;
+  m.urgentCount = 0;
+}
+
+function persistVital(e: Engine, sample: Sample, level: string) {
+  // 最小必要保存: 正常读数 10 s 存一条, 异常/设备问题逐条保存。
+  const last = e.s.vitalSavedAt[sample.deviceId] ?? 0;
+  if ((level === "normal" || level === "device") && sample.ts - last < 10_000) return;
+  e.s.vitalSavedAt[sample.deviceId] = sample.ts;
+  e.fx.push({ t: "vital", sample, level });
+}
+
+export function processSample(e: Engine, sample: Sample) {
+  const m = e.s.monitors[sample.deviceId];
+  const br = e.s.bracelets[sample.deviceId];
+  const rules = e.s.rules;
+  br.last = sample;
+
+  // 低电量单独提醒, 但不停止生命体征判断(否则低电量时的高心率会被漏掉)。
+  if (sample.link === "online" && sample.battery < rules.lowBatteryPct && !m.lowBattery) {
+    m.lowBattery = true;
+    e.notify({ kind: "device_low_battery", level: "warning", audience: "caregiver", title: `手环电量低 ${m.elderId}`, body: `设备 ${m.deviceId} 电量 ${sample.battery}%, 请充电。`, elderId: m.elderId, deviceId: m.deviceId, relatedId: m.deviceId, fields: { battery: sample.battery } });
+  } else if (sample.battery >= rules.lowBatteryPct + 5) m.lowBattery = false;
+
+  const issue = deviceIssueOf(e, sample);
+  if (issue) {
+    m.issueCount = m.issueCandidate === issue ? m.issueCount + 1 : 1;
+    m.issueCandidate = issue;
+    persistVital(e, sample, "device");
+    if (m.issueCount >= rules.deviceDebounceSamples && m.deviceIssue !== issue) {
+      m.deviceIssue = issue;
+      m.state = "device";
+      m.normalCount = 0;
+      resetStreak(m);
+      const alert = m.activeAlertId ? e.s.alerts[m.activeAlertId] : null;
+      if (alert && !alert.signalLost) {
+        alert.signalLost = true; // 告警保持打开, 不能因为掉线就当作恢复
+        e.alertChanged(alert, "signal_lost", { issue });
+      }
+      e.event("device_issue", { deviceId: m.deviceId, elderId: m.elderId, issue });
+      e.notify({ kind: `device_${issue}`, level: "warning", audience: "caregiver", title: `${ISSUE_TEXT[issue]} ${m.elderId}`, body: `设备 ${m.deviceId}: ${ISSUE_TEXT[issue]}。这是设备问题, 不代表发病。`, elderId: m.elderId, deviceId: m.deviceId, relatedId: m.deviceId, fields: { issue } });
+    }
+    return;
+  }
+  m.issueCandidate = null;
+  m.issueCount = 0;
+  if (m.deviceIssue) {
+    e.event("device_recovered", { deviceId: m.deviceId, issue: m.deviceIssue });
+    m.deviceIssue = null;
+    m.state = m.activeAlertId ? "alert" : "normal";
+  }
+
+  const level = classify(e, sample);
+  persistVital(e, sample, level);
+  const alert = m.activeAlertId ? e.s.alerts[m.activeAlertId] : null;
+
+  if (level === "normal") {
+    resetStreak(m);
+    m.normalCount++;
+    if (!alert) {
+      m.state = "normal";
+      m.peakHr = null;
+      m.minSpo2 = null;
+    } else if (m.normalCount >= rules.recoverySamples) closeAlert(e, alert, "recovered");
+    return;
+  }
+
+  m.normalCount = 0;
+  if (m.abnormalSince == null) {
+    m.abnormalSince = sample.ts;
+    if (!alert) e.event("health_warn", { deviceId: m.deviceId, elderId: m.elderId, hr: sample.hr, spo2: sample.spo2 });
+  }
+  m.abnormalCount++;
+  if (level === "urgent") {
+    m.urgentSince ??= sample.ts;
+    m.urgentCount++;
+  } else {
+    m.urgentSince = null;
+    m.urgentCount = 0;
+  }
+  m.peakHr = Math.max(m.peakHr ?? sample.hr!, sample.hr!);
+  m.minSpo2 = Math.min(m.minSpo2 ?? sample.spo2!, sample.spo2!);
+
+  const enough = (count: number, since: number | null) => since != null && count >= rules.consecutiveSamples && sample.ts - since >= rules.minDurationS * 1000;
+  const sustained = enough(m.abnormalCount, m.abnormalSince);
+  const sustainedUrgent = enough(m.urgentCount, m.urgentSince);
+
+  if (!alert) {
+    if (sustained) createVitalAlert(e, m, sample, sustainedUrgent ? "urgent" : "mild");
+    else m.state = "warn";
+    return;
+  }
+
+  alert.values = { ...alert.values, items: abnormalItems(e, sample), hr: sample.hr, spo2: sample.spo2, peakHr: m.peakHr, minSpo2: m.minSpo2, durationS: Math.round((sample.ts - alert.startedAt) / 1000) };
+
+  if (alert.signalLost && sustained) {
+    alert.signalLost = false;
+    if (alert.state === "handled") {
+      e.alertChanged(alert, "signal_restored_still_abnormal", {});
+      sendAlertNotice(e, alert, "warning", "手环恢复在线, 读数仍异常");
+    } else reprompt(e, alert, "signal_restored_still_abnormal");
+  }
+  if (sustainedUrgent && alert.severity === "mild") {
+    alert.severity = "urgent";
+    e.alertChanged(alert, "severity_upgraded", { hr: sample.hr, spo2: sample.spo2 });
+    if (alert.state === "confirmed") reprompt(e, alert, "severity_upgraded");
+    else if (alert.state === "pending_confirm") prompt(e, alert);
+    else sendAlertNotice(e, alert, "emergency", "异常加重为紧急级别");
+  }
+  // 确认 ≠ 已恢复: 按"连续异常累计时长"计算, 而不是从确认时刻算。
+  if (alert.state === "confirmed" && !alert.renotified && m.abnormalSince != null && sample.ts - m.abnormalSince >= rules.renotifyAfterConfirmS * 1000) {
+    alert.renotified = true;
+    escalate(e, alert, "still_abnormal_after_confirm");
+  }
+}
+
+function abnormalItems(e: Engine, s: Sample): string[] {
+  const { mild } = e.s.rules;
+  const items: string[] = [];
+  if (s.hr! > mild.hrHigh) items.push("心率偏快");
+  if (s.hr! < mild.hrLow) items.push("心率偏慢");
+  if (s.spo2! < mild.spo2Low) items.push("血氧偏低");
+  return items;
+}
+
+function createVitalAlert(e: Engine, m: Monitor, s: Sample, severity: Severity) {
+  const alert: Alert = {
+    id: e.nextId("alert"), elderId: m.elderId, deviceId: m.deviceId, type: "vital_abnormal", severity, state: "pending_confirm",
+    startedAt: m.abnormalSince!, promptedAt: e.now, ackedAt: null, ackSource: null, escalatedAt: null, resolvedAt: null,
+    renotified: false, nudged: false, signalLost: false, elderResponded: false, location: describeLocation(e.s.robot.x, e.s.robot.y),
+    values: { items: abnormalItems(e, s), hr: s.hr, spo2: s.spo2, peakHr: m.peakHr, minSpo2: m.minSpo2, durationS: Math.round((e.now - m.abnormalSince!) / 1000) },
+  };
+  e.s.alerts[alert.id] = alert;
+  m.activeAlertId = alert.id;
+  m.state = "alert";
+  e.alertChanged(alert, "created", { severity, ...alert.values });
+  prompt(e, alert);
+  ensureEmergencyTask(e, alert);
+}
+
+function prompt(e: Engine, a: Alert) {
+  const what = a.values.items.join("、") || "读数异常";
+  const spoken = a.values.items.includes("心率偏快") ? "您的心率有点快" : a.values.items.includes("心率偏慢") ? "您的心率有点慢" : "您的血氧有点低";
+  e.say(`${a.elderId} 您好, ${spoken}, 现在感觉怎么样?`, "urgent");
+  e.screen(`健康提醒 ${a.elderId}`, [what, `心率 ${a.values.hr ?? "-"} 次/分 · 血氧 ${a.values.spo2 ?? "-"}%`, "请确认: 我没事 / 不舒服"]);
+  e.alertChanged(a, "reminded", {});
+}
+
+function reprompt(e: Engine, a: Alert, reason: string) {
+  a.state = "pending_confirm";
+  a.promptedAt = e.now;
+  a.ackedAt = null;
+  a.ackSource = null;
+  a.renotified = false;
+  a.nudged = false;
+  a.elderResponded = false;
+  e.alertChanged(a, "reprompted", { reason });
+  prompt(e, a);
+  ensureEmergencyTask(e, a);
+}
+
+export function ensureEmergencyTask(e: Engine, a: Alert) {
+  if (!Object.values(e.s.tasks).some((t) => t.kind === "emergency" && t.data.alertId === a.id)) e.createTask("emergency", { alertId: a.id });
+}
+
+export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" | "emergency", title: string) {
+  const help = a.type === "call_help";
+  const who = a.elderId ?? "未指定";
+  e.notify({
+    kind: `alert_${title}`, level, audience: "both", title: `${title} · ${who}`,
+    body: help ? `收到呼叫帮助, 机器人位置 ${a.location}。机器人只通知, 不会前往处理。` : `${a.values.items.join("、")}; 心率 ${a.values.hr}, 血氧 ${a.values.spo2}%; 持续约 ${a.values.durationS} s。`,
+    elderId: a.elderId, deviceId: a.deviceId, relatedId: a.id,
+    fields: {
+      elderId: a.elderId, deviceId: a.deviceId, abnormalItems: help ? ["呼叫帮助"] : a.values.items,
+      currentValue: help ? null : { hr: a.values.hr, spo2: a.values.spo2 }, durationS: a.values.durationS,
+      occurredAt: new Date(a.startedAt).toISOString(), robotLocation: a.location,
+      confirmStatus: a.ackedAt ? "confirmed" : "unconfirmed", processing: a.state, severity: a.severity,
+    },
+  });
+}
+
+export function escalate(e: Engine, a: Alert, reason: string) {
+  a.state = "escalated";
+  a.escalatedAt = e.now;
+  a.values.durationS = Math.round((e.now - a.startedAt) / 1000);
+  e.alertChanged(a, "escalated", { reason });
+  sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : "健康异常未确认");
+  e.say("我已经通知家属和护理端。", "urgent");
+}
+
+export function closeAlert(e: Engine, a: Alert, how: "recovered" | "closed", note = "") {
+  const before = a.state;
+  a.state = how;
+  a.resolvedAt = e.now;
+  a.values.durationS = Math.round((e.now - a.startedAt) / 1000);
+  delete e.s.alerts[a.id];
+  const m = a.deviceId && a.type === "vital_abnormal" ? e.s.monitors[a.deviceId] : null;
+  if (m && m.activeAlertId === a.id) {
+    m.activeAlertId = null;
+    m.state = "normal";
+    m.peakHr = null;
+    m.minSpo2 = null;
+  }
+  e.alertChanged(a, how, { previousState: before, note });
+  if (how === "recovered" && before === "pending_confirm") sendAlertNotice(e, a, "info", "异常已自行恢复(老人未确认)");
+  else if (how === "recovered" && before === "escalated") sendAlertNotice(e, a, "info", "读数已恢复");
+  if (how === "recovered") e.say(`${a.elderId} 的读数已经恢复正常。`);
+}
+
+/** 健康确认。elder 来源 = 确认; caregiver/family = 处理完毕。 */
+export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "resume" | "cancel" = "resume"): CommandResult {
+  const a = e.s.alerts[alertId];
+  if (!a) return { ok: false, code: "not_found", message: "没有这条未结束的告警" };
+  if (ELDER_SOURCES.includes(source)) {
+    if (a.type === "call_help") return { ok: false, code: "conflict", message: "呼叫帮助需护理端处理, 或由老人说'取消呼叫'" };
+    if (a.state === "pending_confirm") {
+      a.state = "confirmed";
+      a.ackedAt = e.now;
+      a.ackSource = source;
+      e.alertChanged(a, "confirmed", { source });
+      e.say("好的, 知道了。我会继续留意读数。");
+    } else if (a.state === "escalated" && !a.elderResponded) {
+      a.elderResponded = true;
+      a.ackedAt = e.now;
+      a.ackSource = source;
+      e.alertChanged(a, "elder_responded_after_escalation", { source });
+      sendAlertNotice(e, a, "info", "老人已回应");
+    } else return { ok: false, code: "conflict", message: `告警当前状态为 ${a.state}, 无需重复确认` };
+  } else {
+    if (a.state === "handled") return { ok: false, code: "conflict", message: "该告警已处理" };
+    a.state = "handled";
+    a.ackedAt ??= e.now;
+    a.ackSource = source;
+    e.alertChanged(a, "handled_by_caregiver", { source });
+    e.fx.push({ t: "notificationStatus", relatedId: a.id, status: "handled" });
+    if (a.type === "call_help") closeAlert(e, a, "closed", "护理端已处理");
+  }
+  if (then === "cancel") e.cancelNonEmergency("告警处理后按要求取消");
+  return { ok: true, message: "已记录", alertId, state: a.state };
+}
+
+export function raiseHelp(e: Engine, elderId: string | null, note: string): CommandResult {
+  const open = Object.values(e.s.alerts).find((a) => a.type === "call_help" && a.elderId === elderId);
+  if (open) {
+    e.say("已经通知过家属和护理端了。", "urgent");
+    return { ok: true, message: "已有未处理的呼叫, 未重复通知", alertId: open.id };
+  }
+  const a: Alert = {
+    id: e.nextId("alert"), elderId, deviceId: elderId, type: "call_help", severity: "urgent", state: "escalated",
+    startedAt: e.now, promptedAt: e.now, ackedAt: null, ackSource: null, escalatedAt: e.now, resolvedAt: null,
+    renotified: false, nudged: false, signalLost: false, elderResponded: false, location: describeLocation(e.s.robot.x, e.s.robot.y),
+    values: { items: ["呼叫帮助"], hr: null, spo2: null, peakHr: null, minSpo2: null, durationS: 0 },
+  };
+  e.s.alerts[a.id] = a;
+  e.alertChanged(a, "created", { note });
+  sendAlertNotice(e, a, "emergency", "呼叫帮助");
+  e.say("好的, 已经帮您通知家属和护理端。", "urgent");
+  ensureEmergencyTask(e, a);
+  return { ok: true, message: "已通知家属/护理端", alertId: a.id };
+}
+
+export const robotCanContinue = (a: Alert | undefined) => !a || a.elderResponded || CLOSED_FOR_ROBOT.includes(a.state);
+
+/** 未确认超时升级(每个时间步检查, 不依赖新样本, 掉线时也生效)。 */
+export function tickAlerts(e: Engine) {
+  for (const a of Object.values(e.s.alerts)) {
+    if (a.state !== "pending_confirm") continue;
+    const waited = e.now - a.promptedAt;
+    if (waited >= e.s.rules.ackTimeoutS * 1000) escalate(e, a, "no_response");
+    else if (!a.nudged && waited >= (e.s.rules.ackTimeoutS * 1000) / 2) {
+      a.nudged = true; // 可能只是没听见: 超时过半再问一次, 不改变升级时间
+      e.say(`${a.elderId} 您能听见吗? 请告诉我您现在的感觉。`, "urgent");
+      e.alertChanged(a, "reminded", { nudge: true });
+    }
+  }
+}

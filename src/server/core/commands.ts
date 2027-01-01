@@ -1,0 +1,256 @@
+// 外部命令 -> 引擎。语音只用于执行指令, 不作身份认证。
+import { DEFAULT_RULES, DEFAULT_SCHEDULES } from "./config";
+import type { Engine } from "./engine";
+import { ackAlert, closeAlert, escalate, processSample, raiseHelp, sendAlertNotice } from "./health";
+import { graspable } from "./kinematics";
+import { detectedItem, waypoint } from "./layout";
+import { ackMed, createMedTask } from "./tasks/medication";
+import { confirmFetch, createFetchTask, itemTaken } from "./tasks/fetch";
+import { createPatrolTask } from "./tasks/patrol";
+import { STATE_VERSION, type ActionResult, type BandMode, type CommandResult, type EngineState, type Monitor, type PersonState, type Rules } from "./types";
+import { isEcho, parseIntent } from "./voice";
+
+export const MANUAL_EPOCH = Date.parse("2027-01-05T09:00:00+08:00");
+
+export function initialState(run: number, mode: "realtime" | "manual", wall: number): EngineState {
+  const [x, y, yaw] = waypoint("P0").pose;
+  const monitor = (id: string): Monitor => ({ deviceId: id, elderId: id, state: "normal", abnormalSince: null, abnormalCount: 0, urgentSince: null, urgentCount: 0, normalCount: 0, issueCandidate: null, issueCount: 0, deviceIssue: null, lowBattery: false, activeAlertId: null, peakHr: null, minSpo2: null });
+  const band = (id: string) => ({ deviceId: id, mode: "normal" as BandMode, source: "sim" as const, last: null, lastSampleAt: 0 });
+  return {
+    schema: STATE_VERSION, run, clock: { mode, now: mode === "manual" ? MANUAL_EPOCH : wall, wall }, rng: 20270101 + (run - 1) * 7919,
+    seq: { task: 0, alert: 0, notif: 0, action: 0 }, rules: structuredClone(DEFAULT_RULES),
+    robot: { x, y, yaw, arm: "safe", holding: null, tray: null, battery: 90, estop: false, lowBatteryNotified: false, screen: { title: "待命", lines: [] }, light: "blue", action: null, navMode: "sim" },
+    bracelets: { A01: band("A01"), A02: band("A02") }, monitors: { A01: monitor("A01"), A02: monitor("A02") },
+    alerts: {}, tasks: {}, activeTaskId: null,
+    faults: { navFail: 0, detectFail: 0, graspFail: 0, arrivalErrorM: null, arrivalErrorDeg: null, arrivalErrorTimes: 0 },
+    schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], escalatedMeds: [], person: null,
+    recentNotify: {}, recentSays: [], vitalSavedAt: {}, waveGreetedAt: 0,
+  };
+}
+
+export function handleVoice(e: Engine, input: string): CommandResult {
+  if (isEcho(input, e.s.recentSays, e.now)) {
+    e.event("voice_echo_ignored", { text: input });
+    return { ok: false, code: "echo", message: "与机器人刚播报的内容一致, 按回声忽略" };
+  }
+  const p = parseIntent(input);
+  e.event("voice_in", { text: p.text, intent: p.intent });
+  const withIntent = (r: CommandResult): CommandResult => {
+    if (!r.ok) e.say(r.message);
+    return { ...r, intent: p.intent };
+  };
+  const reply = (ok: boolean, message: string, code?: string): CommandResult => {
+    e.say(message);
+    return { ok, message, code, intent: p.intent };
+  };
+  const open = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || (a.state === "escalated" && !a.elderResponded)));
+  const pending = open.filter((a) => a.state === "pending_confirm");
+  const active = e.activeTask();
+
+  switch (p.intent) {
+    case "repeat": {
+      const last = e.s.recentSays.at(-1)?.text;
+      // 直接写事件, 绕过"3 秒内不重复播报"
+      if (last) e.event("say", { text: last, priority: "normal", repeat: true });
+      if (last) e.s.recentSays = [...e.s.recentSays.slice(-5), { text: last, at: e.now }];
+      else e.say("刚才我没有说话。");
+      return { ok: true, message: last ?? "刚才我没有说话。", intent: p.intent };
+    }
+    case "estop":
+      return { ...setEstop(e, true), intent: p.intent };
+    case "call_help":
+      return { ...raiseHelp(e, null, "语音呼叫"), intent: p.intent };
+    case "unwell": {
+      if (!open.length) return { ...raiseHelp(e, null, "语音: 表示不舒服"), intent: p.intent };
+      // 宁可多通知: 表示不舒服时, 所有未回应告警立即升级
+      for (const a of open) {
+        if (a.state === "pending_confirm") escalate(e, a, "elder_unwell");
+        else sendAlertNotice(e, a, "emergency", "老人表示不舒服");
+      }
+      return { ok: true, message: "已立即通知家属/护理端", intent: p.intent };
+    }
+    case "health_ok":
+    case "yes": {
+      // "嗯/好的"不足以说明身体没事: 健康告警只接受明确表述, 否则继续计时直至升级
+      if (p.intent === "yes" && pending.length) return reply(false, "我没听清, 您现在身体感觉怎么样? 也可以在屏幕上确认。", "ambiguous");
+      const candidates = p.intent !== "health_ok" ? [] : pending.length ? pending : open;
+      if (candidates.length > 1) return reply(false, "现在有两条健康提醒, 为避免确认错人, 请在屏幕上按编号确认。", "ambiguous");
+      if (candidates.length === 1) return withIntent(ackAlert(e, candidates[0].id, "voice"));
+      if (p.intent === "health_ok") return reply(true, "那就好。");
+      if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, true));
+      if (active?.kind === "med_remind" && active.phase === "waiting") return withIntent(ackMed(e, active.id, "taken", "voice"));
+      return reply(true, "好的。");
+    }
+    case "no":
+      if (pending.length) return reply(false, "我没听清, 您现在身体感觉怎么样? 也可以在屏幕上确认。", "ambiguous");
+      if (active?.kind === "fetch" && active.phase === "confirm") return withIntent(confirmFetch(e, false));
+      return reply(true, "好的。");
+    case "med_ack":
+      return withIntent(ackMed(e, null, "taken", "voice"));
+    case "med_refuse":
+      return withIntent(ackMed(e, null, "refused", "voice"));
+    case "med_not_yet":
+      return e.openTasks("med_remind").length ? reply(true, "好的, 您慢慢来, 我等您。") : reply(false, "现在没有待确认的服药提醒。", "not_found");
+    case "cancel": {
+      const help = Object.values(e.s.alerts).find((a) => a.type === "call_help");
+      if (help && /呼叫|不用|算了/.test(p.text)) {
+        sendAlertNotice(e, help, "info", "老人取消了呼叫");
+        closeAlert(e, help, "closed", "老人语音取消呼叫");
+        return reply(true, "好的, 已取消呼叫, 并告知家属。");
+      }
+      // 语音取消只作用于取物/巡检/回位; 吃药提醒和健康告警需要明确确认
+      const target = e.openTasks().filter((t) => ["fetch", "patrol", "return_home"].includes(t.kind)).sort((a, b) => Number(b.id === e.s.activeTaskId) - Number(a.id === e.s.activeTaskId) || a.priority - b.priority)[0];
+      if (!target) return reply(false, "现在没有可以取消的任务。", "not_found");
+      e.cancelTask(target, "语音取消");
+      return reply(true, "好的, 已取消。");
+    }
+    case "taken":
+      return withIntent(itemTaken(e));
+    case "fetch":
+      return withIntent(createFetchTask(e, p.itemId!));
+    case "fetch_unsupported":
+      return reply(false, "目前只能拿茶几固定位置的遥控器、小水杯和手帕纸。", "unsupported");
+    case "start_patrol":
+      return withIntent(createPatrolTask(e, 1));
+    case "go_home":
+      if (!e.openTasks("return_home").length) e.createTask("return_home", {});
+      return reply(true, "好的, 稍后返回充电位。");
+    default:
+      // 播报里不念指令原文(避免回声触发), 指令提示走返回值/屏幕
+      return { ...reply(false, "这句我没听懂。", "unknown_intent"), hints: ["帮我拿遥控器", "我吃了", "我没事", "不舒服", "呼叫帮助", "取消"] };
+  }
+}
+
+export interface TaskCommand { action: "start_patrol" | "start_fetch" | "return_home" | "cancel"; item?: string; laps?: number; taskId?: string }
+
+export function taskCommand(e: Engine, c: TaskCommand): CommandResult {
+  if (c.action === "start_patrol") return createPatrolTask(e, c.laps ?? 1);
+  if (c.action === "start_fetch") return createFetchTask(e, c.item ?? "remote");
+  if (c.action === "return_home") {
+    const dup = e.openTasks("return_home")[0];
+    const t = dup ?? e.createTask("return_home", {});
+    return { ok: true, message: dup ? "已在返回队列" : "返回充电位", taskId: t.id };
+  }
+  const t = c.taskId ? e.s.tasks[c.taskId] : (e.activeTask() ?? e.openTasks().sort((a, b) => a.priority - b.priority)[0]);
+  if (!t) return { ok: false, code: "not_found", message: "没有可取消的任务" };
+  if (t.kind === "emergency") return { ok: false, code: "conflict", message: "告警任务不能取消, 请确认或处理对应告警" };
+  e.cancelTask(t, "页面/接口取消");
+  return { ok: true, message: "已取消", taskId: t.id };
+}
+
+export function triggerMed(e: Engine, elderId: string, scheduleId?: string): CommandResult {
+  const sch = e.s.schedules.find((s) => s.elderId === elderId && (!scheduleId || s.id === scheduleId));
+  if (!sch) return { ok: false, code: "not_found", message: "没有匹配的服药计划" };
+  return createMedTask(e, sch, "manual");
+}
+
+export function setBand(e: Engine, mode: BandMode | "recover", deviceId: string): CommandResult {
+  const br = e.s.bracelets[deviceId];
+  if (!br) return { ok: false, code: "not_found", message: "未知手环编号" };
+  br.mode = mode === "recover" ? "normal" : mode;
+  br.source = "sim";
+  e.event("sim_band", { deviceId, mode: br.mode });
+  return { ok: true, message: `手环 ${deviceId} 模拟状态: ${br.mode}` };
+}
+
+export function ingestSample(e: Engine, s: { deviceId: string; hr: number | null; spo2: number | null; battery: number; link: "online" | "offline"; wearing: boolean }): CommandResult {
+  const br = e.s.bracelets[s.deviceId];
+  if (!br) return { ok: false, code: "not_found", message: "未知手环编号" };
+  br.source = "external";
+  br.lastSampleAt = e.now;
+  processSample(e, { ...s, ts: e.now });
+  return { ok: true, message: "已接收" };
+}
+
+export function setFaults(e: Engine, f: Partial<EngineState["faults"]>): CommandResult {
+  Object.assign(e.s.faults, f);
+  const injected = f.arrivalErrorM != null || f.arrivalErrorDeg != null;
+  if (injected && !f.arrivalErrorTimes) e.s.faults.arrivalErrorTimes = 1;
+  e.event("sim_fault", { ...e.s.faults });
+  return { ok: true, message: "故障注入已设置", faults: e.s.faults };
+}
+
+export function setEstop(e: Engine, engaged: boolean): CommandResult {
+  const r = e.s.robot;
+  if (r.estop === engaged) return { ok: true, message: engaged ? "急停已处于按下状态" : "急停未按下" };
+  r.estop = engaged;
+  e.event("estop", { engaged });
+  if (engaged) {
+    e.schedule(); // 挂起当前任务
+    e.cancelAction("estop");
+    e.screen("急停", ["底盘与机械臂已停止", "解除需在屏幕/页面操作"]);
+    e.say("已急停。", "urgent");
+    e.notify({ kind: "estop", level: "warning", audience: "caregiver", title: "机器人急停", body: "急停已触发, 健康监测与通知仍在运行。", elderId: null, deviceId: null, relatedId: "robot", fields: {} });
+  } else {
+    if (r.arm === "extended") e.startAction("system", "safe_pose");
+    e.say("急停已解除。");
+  }
+  return { ok: true, message: engaged ? "已急停" : "已解除急停" };
+}
+
+const PERSON_KEYS = ["detected", "bbox", "distanceM", "bearingDeg", "pose", "gesture", "tempTrackId"];
+
+export function setPerson(e: Engine, p: Omit<PersonState, "ts">): CommandResult {
+  const extra = Object.keys(p).filter((k) => !PERSON_KEYS.includes(k));
+  if (extra.length) return { ok: false, code: "privacy", message: `隐私保护: 不接收字段 ${extra.join(", ")}` };
+  e.s.person = { ...p, ts: e.now };
+  if (p.detected && p.gesture === "wave" && e.now - e.s.waveGreetedAt > 30_000 && !Object.keys(e.s.alerts).length) {
+    e.s.waveGreetedAt = e.now;
+    e.say("我看到您在招手, 需要帮忙吗?");
+  }
+  return { ok: true, message: "已更新匿名人体状态" };
+}
+
+export function setNavMode(e: Engine, mode: "sim" | "external"): CommandResult {
+  if (e.s.robot.navMode === mode) return { ok: true, message: `执行器已是 ${mode}` };
+  const t = e.activeTask();
+  if (t) e.suspend(t); // 下一步由调度器按断点恢复
+  else e.cancelAction("nav_mode_changed");
+  e.s.robot.navMode = mode;
+  e.event("nav_mode", { mode });
+  return { ok: true, message: `执行器切换为 ${mode}` };
+}
+
+export function actionResult(e: Engine, actionId: string, result: ActionResult & { pose?: [number, number, number]; itemPose?: [number, number, number, number] }): CommandResult {
+  const r = e.s.robot;
+  if (r.navMode !== "external") return { ok: false, code: "conflict", message: "当前为仿真执行器, 不接收外部结果" };
+  if (!r.action || r.action.id !== actionId) return { ok: false, code: "stale", message: "动作已取消或过期, 结果忽略" };
+  const { pose, itemPose, ...rest } = result;
+  // 不带实测位姿就无法做可抓性检查, 不能假定"正好到位"
+  if (r.action.kind === "navigate" && result.success && !pose) return { ok: false, code: "invalid", message: "导航成功需附带实测位姿 pose=[x,y,yawDeg]" };
+  if (pose) {
+    [r.x, r.y, r.yaw] = pose;
+    if (r.action.kind === "navigate") {
+      const goal = waypoint(r.action.waypointId!).pose;
+      rest.arrivalErrorM ??= Number(Math.hypot(pose[0] - goal[0], pose[1] - goal[1]).toFixed(4));
+    }
+  }
+  const t = e.activeTask();
+  if (itemPose && r.action.kind === "detect" && result.success && t?.kind === "fetch") {
+    t.data.detected = itemPose;
+    const g = graspable(detectedItem(t.data.itemId!, itemPose), [r.x, r.y, r.yaw]);
+    if (!g.ok) {
+      rest.success = false;
+      rest.message = `识别到但抓不到: ${g.reason}`;
+    }
+  }
+  e.completeAction(rest);
+  return { ok: true, message: "已接收动作结果" };
+}
+
+export function setRules(e: Engine, patch: Partial<Rules>): CommandResult {
+  const next: Rules = { ...e.s.rules, ...patch, mild: { ...e.s.rules.mild, ...patch.mild }, urgent: { ...e.s.rules.urgent, ...patch.urgent } };
+  const bad =
+    next.urgent.hrHigh <= next.mild.hrHigh || next.urgent.hrLow >= next.mild.hrLow || next.urgent.spo2Low >= next.mild.spo2Low ? "紧急阈值必须比轻微阈值更严" :
+    next.mild.hrLow >= next.mild.hrHigh ? "心率上下限颠倒" :
+    next.medAckTimeoutS <= next.medRemindAgainS ? "服药升级时间必须晚于再提醒时间" : null;
+  if (bad) return { ok: false, code: "invalid", message: bad };
+  e.s.rules = next;
+  e.event("rules_changed", { patch });
+  return { ok: true, message: "参数已更新(仅演示参数, 非医学标准)", rules: next };
+}
+
+export function resetRules(e: Engine): CommandResult {
+  e.s.rules = structuredClone(DEFAULT_RULES);
+  return { ok: true, message: "已恢复默认参数", rules: e.s.rules };
+}

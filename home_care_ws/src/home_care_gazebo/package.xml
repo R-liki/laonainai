@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>home_care_gazebo</name>
+  <version>1.1.0</version>
+  <description>颐护智伴: 居家 world / 地图 / 机器人模型 / Nav2 参数 / launch (Gazebo Classic 11)</description>
+  <maintainer email="team@example.com">home-care</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>gazebo_ros_pkgs</exec_depend>
+  <exec_depend>gazebo_ros2_control</exec_depend>
+  <exec_depend>ros2_controllers</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>home_care_bridge</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>home_care_bridge</name>
+  <version>1.0.0</version>
+  <description>颐护智伴: 后端(HTTP) 与 ROS 2(Nav2 / 机械臂服务 / 话题) 之间的桥。</description>
+  <maintainer email="team@example.com">home-care</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

@@ -1,0 +1,102 @@
+# HOME_CARE_URL=http://localhost:3999 npx vitest run --reporter=verbose (后端仿真)
+
+ RUN  v5.1.2 /app
+
+ ✓ tests/fuzz.test.ts > 随机压力(第 4 轮审查) > 150 个种子 × 1500 步, 不变量始终成立且最终可收敛 4563ms
+ ✓ tests/engine.test.ts > 健康告警 > H1 正常 60s 无告警无通知 5ms
+ ✓ tests/engine.test.ts > 健康告警 > H2 HR115 持续≥5s 才告警, 确认后不升级, 3 次正常后恢复 5ms
+ ✓ tests/engine.test.ts > 健康告警 > 单次异常只记 WARN, 不打扰 1ms
+ ✓ tests/engine.test.ts > 健康告警 > H3 15s 未确认升级恰好 1 次, 通知字段齐全 5ms
+ ✓ tests/engine.test.ts > 健康告警 > H4 HR135+ 为紧急级别; 轻微可升级为紧急并重新询问 2ms
+ ✓ tests/engine.test.ts > 健康告警 > H5 invalid 只报设备问题, 恢复后仍异常要再告警 2ms
+ ✓ tests/engine.test.ts > 健康告警 > H5 offline 只报设备问题, 恢复后仍异常要再告警 1ms
+ ✓ tests/engine.test.ts > 健康告警 > H5 off_wrist 只报设备问题, 恢复后仍异常要再告警 1ms
+ ✓ tests/engine.test.ts > 健康告警 > H5b 告警中掉线不算恢复, 超时照常升级; 上线仍异常重新询问 2ms
+ ✓ tests/engine.test.ts > 健康告警 > 低电量只提醒设备, 不屏蔽生命体征判断 1ms
+ ✓ tests/engine.test.ts > 健康告警 > H6 确认后持续异常满 60s(从异常开始算)再次升级且只一次 6ms
+ ✓ tests/engine.test.ts > 健康告警 > H7 两位老人告警互不覆盖; 语音无法区分时不代为确认 8ms
+ ✓ tests/engine.test.ts > 健康告警 > 说“不舒服”立即升级, 不等 15s 1ms
+ ✓ tests/engine.test.ts > 健康告警 > 呼叫帮助立即通知, 不绑定身份, 需护理端处理 1ms
+ ✓ tests/engine.test.ts > 吃药提醒 > M1 到点→P3→提醒→确认 37ms
+ ✓ tests/engine.test.ts > 吃药提醒 > M2 15s 再提醒, 30s 升级; 事后确认补记 19ms
+ ✓ tests/engine.test.ts > 吃药提醒 > M3 拒服记录并通知; “还没吃”不算拒服也不算确认 11ms
+ ✓ tests/engine.test.ts > 吃药提醒 > 按计划时间自动触发, 同一天只触发一次; 重复手动触发被拒 14ms
+ ✓ tests/engine.test.ts > 吃药提醒 > 提醒中被告警打断, 恢复后重新计时 11ms
+ ✓ tests/engine.test.ts > 语音取物 > F1 正常全流程 → 托盘递送 → 回充电位 9ms
+ ✓ tests/engine.test.ts > 语音取物 > 没人取走时停在 P2 等待, 取走后才回位 5ms
+ ✓ tests/engine.test.ts > 语音取物 > F2 识别失败重试 1 次; 两次失败给提示并记录 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F3 抓取失败 1 次重试成功; 连续 2 次走兜底, 不反复空抓 5ms
+ ✓ tests/engine.test.ts > 语音取物 > F4 到位超差二次靠位; 仍超则中止 2ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 nav_p1 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 4ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 detect 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 confirm 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 grasp 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 place_tray 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 stow 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 nav_p2 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5 在 handover 阶段插入告警: ≤1s 停车收臂, 确认后从断点完成 3ms
+ ✓ tests/engine.test.ts > 语音取物 > F5b 告警处理时选择取消 1ms
+ ✓ tests/engine.test.ts > 语音取物 > F6 “不是”取消抓取; 确认超时取消 2ms
+ ✓ tests/engine.test.ts > 语音取物 > F7 导航失败重试 1 次, 再失败请人工协助 2ms
+ ✓ tests/engine.test.ts > 语音取物 > 小水杯/手帕纸走同一流程; 纸巾盒与手机被拒绝 4ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > P1 一圈 4 点 + 报告, 用时 ≤150s(仿真) 8ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > 10 圈全部到达 76ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > P2 单点失败重试后记 NAV_FAIL 并继续 9ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > P3 告警打断巡检后恢复, 写进报告 8ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > S1 优先级抢占与依次恢复: emergency > med > fetch > patrol 29ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > 语音“取消”不能取消吃药提醒 9ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > 急停: 停车停臂, 监测仍运行, 解除后恢复 9ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > 匿名人体状态拒收图像/身份字段 0ms
+ ✓ tests/engine.test.ts > 巡检 / 调度 / 安全 > 参数交叉校验 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 1 轮) > 外部手环断流约 12s 报离线 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 1 轮) > 挂起中的取物被取走后不会重复去拿 2ms
+ ✓ tests/engine.test.ts > 审查回归(第 1 轮) > 夹着物品时取消: 放回托盘并收臂 1ms
+ ✓ tests/engine.test.ts > 审查回归(第 1 轮) > 真实手环数据下的告警在取物途中抢占 1ms
+ ✓ tests/engine.test.ts > 审查回归(第 2 轮) > 托盘上有别的物品时拒绝再取 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 2 轮) > 拿药属于范围外(不自动发药) 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 2 轮) > 外部执行器: 导航必须带实测位姿; 识别位姿抓不到则不抓 2ms
+ ✓ tests/engine.test.ts > 审查回归(第 2 轮) > 每次重置使用不同随机种子(批跑不是同一条轨迹的复制) 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > 机器人自己的任何播报被麦克风收回都不改变状态 13ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > 健康告警时“嗯/好的/知道了”不算确认, 超时照常升级 1ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > “再说一遍”复述上一句; 超时过半追问一次且不改变升级时间 1ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > 确认阶段口语“对, 拿吧” → yes 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > 确认阶段口语“就是它” → yes 0ms
+ ✓ tests/engine.test.ts > 审查回归(第 3 轮) > 确认阶段口语“不拿了” → cancel 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不是” → no 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不对” → no 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “是” → yes 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “好的” → yes 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “知道了” → yes 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “我不好” → unwell 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不太好” → unwell 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “还好” → health_ok 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “我没事” → health_ok 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “我吃了” → med_ack 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “我没吃” → med_not_yet 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不想吃” → med_refuse 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不要拿遥控器” → cancel 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “帮我拿一下遥控器。” → fetch 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “拿到了” → taken 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “今天天气怎么样” → unknown 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不是很好” → unwell 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “不太舒服” → unwell 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “没有不舒服” → health_ok 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “我不难受” → health_ok 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “没事就是有点胸痛” → unwell 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > “取消呼叫帮助” → cancel 0ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > TS 与 Python 的 IK 结果一致 2ms
+ ✓ tests/engine.test.ts > 语音意图与运动学 > 文档原尺寸不可达, 采用方案可达 0ms
+ ✓ tests/api.test.ts > HTTP API > S4 非法命令返回 ok:false + 原因 121ms
+ ✓ tests/api.test.ts > HTTP API > 并发: 20 个同时取物请求只建 1 个任务 189ms
+ ✓ tests/api.test.ts > HTTP API > 三幕 + 中途告警打断, 数据 100% 入库 1475ms
+ ✓ tests/api.test.ts > HTTP API > 巡检日志字段与报告导出 327ms
+ ✓ tests/api.test.ts > HTTP API > 隐私: 默认只显示编号, 拒收图像字段 104ms
+ ✓ tests/api.test.ts > HTTP API > S3 reset 清干净; 无样本指标写待测 83ms
+ ✓ tests/api.test.ts > HTTP API > 服药计划落库; reset 后事件 id 仍单调递增 100ms
+ ✓ tests/api.test.ts > HTTP API > 外部执行器模式: 下发动作 / 过期结果拒收 122ms
+
+ Test Files  3 passed (3)
+      Tests  92 passed (92)
+   Start at  04:27:42
+   Duration  8.01s (tests 99%, import 1%, transform 1%)
+

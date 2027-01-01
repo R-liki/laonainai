@@ -1,0 +1,43 @@
+controller_manager:
+  ros__parameters:
+    use_sim_time: true
+    update_rate: 500
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    gripper_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+arm_controller:
+  ros__parameters:
+    joints: [joint1, joint2, joint3, joint4]
+    command_interfaces: [effort]
+    state_interfaces: [position, velocity]
+    # d 必须为 0: 微分项放大速度噪声 -> 臂高频抖动 -> 震得整机轮子打滑约 20%(实测); 阻尼放在 URDF 关节里
+    gains:
+      joint1: {p: 200.0, i: 100.0, d: 0.0, i_clamp: 1.0, ff_velocity_scale: 0.0}
+      joint2: {p: 250.0, i: 150.0, d: 0.0, i_clamp: 1.5, ff_velocity_scale: 0.0}
+      joint3: {p: 200.0, i: 150.0, d: 0.0, i_clamp: 1.5, ff_velocity_scale: 0.0}
+      joint4: {p: 80.0, i: 80.0, d: 0.0, i_clamp: 0.8, ff_velocity_scale: 0.0}
+    constraints:
+      stopped_velocity_tolerance: 0.0
+      goal_time: 2.0
+      joint1: {goal: 0.03}
+      joint2: {goal: 0.03}
+      joint3: {goal: 0.03}
+      joint4: {goal: 0.03}
+
+# 力控夹爪: 力 = p × 位置差, 目标开度比物体窄 10 mm -> 每指约 7 N(同时约束两指居中)。
+# 夹到物体时到不了目标位, 因此不设到位误差约束, 由 arm_server 看实际开度判断。
+gripper_controller:
+  ros__parameters:
+    joints: [gripper_left_joint, gripper_right_joint]
+    command_interfaces: [effort]
+    state_interfaces: [position, velocity]
+    gains:
+      gripper_left_joint: {p: 1500.0, i: 0.0, d: 2.0, i_clamp: 0.0, ff_velocity_scale: 0.0}
+      gripper_right_joint: {p: 1500.0, i: 0.0, d: 2.0, i_clamp: 0.0, ff_velocity_scale: 0.0}
+    constraints:
+      stopped_velocity_tolerance: 0.0  # 夹着物体时总有微小速度, 不能作为"完成"条件
+      goal_time: 0.0

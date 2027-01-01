@@ -1,0 +1,10 @@
+# run_fake_bridge.py (假执行器)
+start navigate P1
+cancel navigate
+start navigate P1
+start detect remote
+start grasp remote
+start place_tray remote
+start safe_pose
+start navigate P2
+PASS: 外部执行器协议(抢占先取消导航 → 恢复 → 抓取 → 递送)。注意: 假执行器, 非 ROS 实测。

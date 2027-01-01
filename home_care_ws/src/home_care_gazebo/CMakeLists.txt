@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.8)
+project(home_care_gazebo)
+find_package(ament_cmake REQUIRED)
+install(DIRECTORY config launch maps urdf worlds DESTINATION share/${PROJECT_NAME})
+ament_package()

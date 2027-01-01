@@ -1,0 +1,327 @@
+// 引擎状态与副作用类型。时间一律为毫秒时间戳(仿真时钟)。
+export type Severity = "mild" | "urgent";
+export type AlertType = "vital_abnormal" | "call_help";
+export type AlertState = "pending_confirm" | "confirmed" | "escalated" | "handled" | "recovered" | "closed";
+export type DeviceIssue = "offline" | "not_worn" | "invalid_data";
+export type BandMode =
+  | "normal" | "mild" | "urgent" | "brady" | "low_spo2" | "critical_spo2"
+  | "offline" | "off_wrist" | "low_battery" | "invalid";
+export type AckSource = "voice" | "screen" | "page" | "family" | "caregiver";
+export type ArmState = "safe" | "moving" | "holding_safe" | "extended";
+export type TaskKind = "emergency" | "med_remind" | "fetch" | "return_home" | "patrol";
+export type TaskStatus = "queued" | "running" | "suspended" | "done" | "failed" | "cancelled";
+export type ActionKind = "navigate" | "detect" | "grasp" | "place_tray" | "safe_pose";
+
+export interface Rules {
+  consecutiveSamples: number;
+  minDurationS: number;
+  ackTimeoutS: number;
+  renotifyAfterConfirmS: number;
+  recoverySamples: number;
+  deviceDebounceSamples: number;
+  medRemindAgainS: number;
+  medAckTimeoutS: number;
+  medDeliveryDeadlineS: number;
+  fetchConfirmTimeoutS: number;
+  handoverTimeoutS: number;
+  arrivalGateM: number;
+  arrivalGateDeg: number;
+  lowBatteryPct: number;
+  hrValid: [number, number];
+  spo2Valid: [number, number];
+  mild: { hrHigh: number; hrLow: number; spo2Low: number };
+  urgent: { hrHigh: number; hrLow: number; spo2Low: number };
+}
+
+export interface Sample {
+  ts: number;
+  deviceId: string;
+  hr: number | null;
+  spo2: number | null;
+  battery: number;
+  link: "online" | "offline";
+  wearing: boolean;
+}
+
+export interface Bracelet {
+  deviceId: string;
+  mode: BandMode;
+  source: "sim" | "external";
+  last: Sample | null;
+  lastSampleAt: number;
+}
+
+export interface Monitor {
+  deviceId: string;
+  elderId: string;
+  state: "normal" | "warn" | "alert" | "device";
+  abnormalSince: number | null;
+  abnormalCount: number;
+  urgentSince: number | null;
+  urgentCount: number;
+  normalCount: number;
+  issueCandidate: DeviceIssue | null;
+  issueCount: number;
+  deviceIssue: DeviceIssue | null;
+  lowBattery: boolean;
+  activeAlertId: string | null;
+  peakHr: number | null;
+  minSpo2: number | null;
+}
+
+export interface Alert {
+  id: string;
+  elderId: string | null;
+  deviceId: string | null;
+  type: AlertType;
+  severity: Severity;
+  state: AlertState;
+  startedAt: number;
+  promptedAt: number;
+  ackedAt: number | null;
+  ackSource: AckSource | null;
+  escalatedAt: number | null;
+  resolvedAt: number | null;
+  renotified: boolean;
+  nudged: boolean; // 超时过半时追问过
+  signalLost: boolean;
+  elderResponded: boolean;
+  location: string;
+  values: { items: string[]; hr: number | null; spo2: number | null; peakHr: number | null; minSpo2: number | null; durationS: number };
+}
+
+export interface Task {
+  id: string;
+  kind: TaskKind;
+  priority: number;
+  status: TaskStatus;
+  phase: string;
+  phaseSince: number;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  result: string | null;
+  retryCount: number;
+  suspendCount: number;
+  data: TaskData;
+}
+
+export interface PatrolRow {
+  ts: number;
+  lap: number;
+  waypointId: string;
+  reachSuccess: boolean;
+  arrivalErrorM: number | null;
+  navDurationS: number;
+  braceletOnline: boolean;
+  braceletBatteryPct: number | null;
+  hrBpm: number | null;
+  spo2Pct: number | null;
+  eventCode: "NORMAL" | "WARN" | "ALERT" | "DEVICE_OFFLINE" | "NAV_FAIL";
+  note: string;
+}
+
+export interface TaskData {
+  alertId?: string;
+  // 取物
+  itemId?: string;
+  navRetry?: number;
+  redock?: number;
+  detectRetry?: number;
+  graspRetry?: number;
+  reasked?: boolean;
+  graspMs?: number;
+  detected?: number[]; // 外部识别到的物体位姿 [x,y,z,yawDeg]
+  // 吃药
+  scheduleId?: string;
+  elderId?: string;
+  medName?: string;
+  slot?: string;
+  color?: string;
+  waypointId?: string;
+  windowStart?: number | null;
+  remindedAgain?: boolean;
+  delayNotified?: boolean;
+  trigger?: string;
+  // 巡检
+  laps?: number;
+  lap?: number;
+  index?: number;
+  legStartedAt?: number;
+  lastArrivalErrorM?: number | null;
+  lastNavDurationS?: number;
+  rows?: PatrolRow[];
+  retries?: number;
+  interrupted?: number;
+  resumed?: number;
+}
+
+export interface NavPlan {
+  from: [number, number, number];
+  to: [number, number, number];
+  path: [number, number][];
+  lengthM: number;
+  rotStartS: number;
+  driveS: number;
+  rotEndS: number;
+}
+
+export interface RobotAction {
+  id: string;
+  kind: ActionKind;
+  waypointId?: string;
+  itemId?: string;
+  taskId: string;
+  startedAt: number;
+  durationS: number;
+  timeoutS: number;
+  plan?: NavPlan;
+}
+
+export interface ActionResult {
+  success: boolean;
+  arrivalErrorM?: number;
+  arrivalErrorDeg?: number;
+  message?: string;
+}
+
+export interface Robot {
+  x: number;
+  y: number;
+  yaw: number; // 度
+  arm: ArmState;
+  holding: string | null;
+  tray: string | null;
+  battery: number;
+  estop: boolean;
+  lowBatteryNotified: boolean;
+  screen: { title: string; lines: string[] };
+  light: "blue" | "green" | "amber" | "red";
+  action: RobotAction | null;
+  navMode: "sim" | "external";
+}
+
+export interface Faults {
+  navFail: number;
+  detectFail: number;
+  graspFail: number;
+  arrivalErrorM: number | null;
+  arrivalErrorDeg: number | null;
+  arrivalErrorTimes: number;
+}
+
+export interface MedSchedule {
+  id: string;
+  elderId: string;
+  time: string; // HH:MM (Asia/Shanghai)
+  medName: string;
+  slot: string;
+  color: string;
+  waypointId: string;
+  enabled: boolean;
+}
+
+export interface PersonState {
+  detected: boolean;
+  bbox: [number, number, number, number] | null;
+  distanceM: number | null;
+  bearingDeg: number | null;
+  pose: "sit" | "stand" | "unknown";
+  gesture: "none" | "wave";
+  tempTrackId: number | null;
+  ts: number;
+}
+
+export const STATE_VERSION = 2;
+
+export interface EngineState {
+  schema: number;
+  run: number;
+  clock: { mode: "realtime" | "manual"; now: number; wall: number };
+  rng: number;
+  seq: { task: number; alert: number; notif: number; action: number };
+  rules: Rules;
+  robot: Robot;
+  bracelets: Record<string, Bracelet>;
+  monitors: Record<string, Monitor>;
+  alerts: Record<string, Alert>; // 仅未结束的告警
+  tasks: Record<string, Task>; // 仅未结束的任务
+  activeTaskId: string | null;
+  faults: Faults;
+  schedules: MedSchedule[];
+  firedSchedules: string[];
+  escalatedMeds: { taskId: string; elderId: string; scheduleId: string | null; at: number }[];
+  person: PersonState | null;
+  recentNotify: Record<string, number>;
+  recentSays: { text: string; at: number }[]; // 用于回声过滤
+  vitalSavedAt: Record<string, number>;
+  waveGreetedAt: number;
+}
+
+export interface Notification {
+  id: string;
+  ts: number;
+  audience: "caregiver" | "family" | "both";
+  level: "info" | "warning" | "emergency";
+  kind: string;
+  title: string;
+  body: string;
+  elderId: string | null;
+  deviceId: string | null;
+  relatedId: string | null;
+  fields: Record<string, unknown>;
+}
+
+export interface MedLog {
+  taskId: string;
+  elderId: string;
+  scheduleId: string | null;
+  state: "queued" | "waiting" | "confirmed" | "escalated" | "refused" | "not_delivered" | "cancelled";
+  remindedAt?: number;
+  reRemindedAt?: number;
+  ackedAt?: number;
+  ackSource?: AckSource;
+  escalatedAt?: number;
+}
+
+export interface PatrolReport {
+  id: string;
+  taskId: string;
+  status: "done" | "cancelled" | "failed";
+  source: "sim" | "external";
+  startedAt: number;
+  endedAt: number;
+  durationS: number;
+  lapsRequested: number;
+  lapsCompleted: number;
+  targets: number;
+  arrivals: number;
+  avgArrivalErrorM: number | null;
+  failedPoints: string[];
+  retries: number;
+  braceletOnlineRate: number | null;
+  abnormalEvents: { ts: number; waypointId: string; eventCode: string }[];
+  interrupted: number;
+  resumed: number;
+}
+
+export type Effect =
+  | { t: "event"; ts: number; type: string; payload: Record<string, unknown> }
+  | { t: "task"; task: Task }
+  | { t: "taskEvent"; ts: number; taskId: string; event: string; detail: Record<string, unknown> }
+  | { t: "alert"; alert: Alert }
+  | { t: "alertEvent"; ts: number; alertId: string; event: string; detail: Record<string, unknown> }
+  | { t: "vital"; sample: Sample; level: string }
+  | { t: "notification"; n: Notification }
+  | { t: "notificationStatus"; relatedId: string; status: "handled" }
+  | { t: "medLog"; log: MedLog }
+  | { t: "patrolLog"; taskId: string; row: PatrolRow }
+  | { t: "patrolReport"; report: PatrolReport }
+  | { t: "schedule"; schedule: MedSchedule };
+
+export interface CommandResult {
+  ok: boolean;
+  message: string;
+  code?: string;
+  [key: string]: unknown;
+}

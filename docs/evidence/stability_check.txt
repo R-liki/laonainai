@@ -1,0 +1,11 @@
+[INFO] 无配重时抬起遥控器: 质心 x=-0.8 cm(轮轴 x=0 之前即前倾), 可承受减速度 0.18 m/s²
+[PASS] 收臂: 总重 6.8 kg, 质心 x=-7.9 cm z=32 cm, 前倾临界减速度 2.46 m/s²(需 ≥ 0.75)
+[PASS] remote grasp: 总重 6.9 kg, 质心 x=-6.0 cm z=31 cm, 前倾临界减速度 1.90 m/s²(需 ≥ 0.75)
+[PASS] remote lift: 总重 6.9 kg, 质心 x=-6.0 cm z=31 cm, 前倾临界减速度 1.87 m/s²(需 ≥ 0.75)
+[PASS] remote pre_place: 总重 6.9 kg, 质心 x=-7.8 cm z=32 cm, 前倾临界减速度 2.42 m/s²(需 ≥ 0.75)
+[PASS] cup grasp: 总重 7.0 kg, 质心 x=-5.6 cm z=31 cm, 前倾临界减速度 1.74 m/s²(需 ≥ 0.75)
+[PASS] cup lift: 总重 7.0 kg, 质心 x=-5.6 cm z=32 cm, 前倾临界减速度 1.70 m/s²(需 ≥ 0.75)
+[PASS] cup pre_place: 总重 7.0 kg, 质心 x=-7.7 cm z=32 cm, 前倾临界减速度 2.33 m/s²(需 ≥ 0.75)
+[PASS] tissue_pack grasp: 总重 6.8 kg, 质心 x=-6.6 cm z=30 cm, 前倾临界减速度 2.11 m/s²(需 ≥ 0.75)
+[PASS] tissue_pack lift: 总重 6.8 kg, 质心 x=-6.6 cm z=31 cm, 前倾临界减速度 2.09 m/s²(需 ≥ 0.75)
+[PASS] tissue_pack pre_place: 总重 6.8 kg, 质心 x=-8.1 cm z=31 cm, 前倾临界减速度 2.55 m/s²(需 ≥ 0.75)
