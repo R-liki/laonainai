@@ -16,7 +16,7 @@ export interface Live<T extends readonly string[]> {
 
 const SSE_TYPES = ["alert", "emergency_call", "notification", "say", "task"] as const;
 
-export function useLive<T extends readonly string[]>(paths: T, opts: { intervalMs?: number; sse?: boolean } = {}): Live<T> {
+export function useLive<T extends readonly string[]>(paths: T, opts: { intervalMs?: number; sse?: boolean; gate?: readonly string[] } = {}): Live<T> {
   const key = paths.join("|");
   const list = useMemo(() => (key ? key.split("|") : []) as readonly T[number][], [key]);
   const [data, setData] = useState<Partial<Record<T[number], Json>>>({});
@@ -81,7 +81,9 @@ export function useLive<T extends readonly string[]>(paths: T, opts: { intervalM
   }, [refresh, intervalMs, sse]);
 
   // 401 / 403 既看业务 code, 也看 HTTP 状态(非 JSON 的 401/403 没有 code)
-  const denied = useMemo(() => !!error && (error.code === "unauthorized" || error.code === "forbidden" || error.status === 401 || error.status === 403), [error]);
+  // gate: 只有列出的路径的 401 / 403 才算 denied(同一订阅里混有更高角色的接口时用, 如家属页面里的 vitals); 默认全部路径
+  const gate = opts.gate;
+  const denied = useMemo(() => !!error && (gate ?? list).includes(error.path) && (error.code === "unauthorized" || error.code === "forbidden" || error.status === 401 || error.status === 403), [error, list, gate]);
   return { data, error, denied, connected, refreshing, refresh };
 }
 
