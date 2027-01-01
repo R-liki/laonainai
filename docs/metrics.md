@@ -75,7 +75,7 @@
 
 | 指标 | 验收线 | 云端实测 | 证据 |
 |---|---|---|---|
-| 自动化测试(引擎 + 随机压力 + 回声审计 + LLM 单测 + HTTP/数据库 + 身份/角色) | 全部通过 | vitest **360/360**(9 个文件: 引擎 203 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色 34 · SSE 连接 7 · HTTP 9 + 14; 不配服务与测试库时 337 通过 + 23 跳过); tsc 0 报错、eslint 0、`next build` 成功 | `vitest_cloud.txt` `build_cloud.txt` |
+| 自动化测试(引擎 + 随机压力 + 回声审计 + LLM 单测 + HTTP/数据库 + 身份/角色) | 全部通过 | vitest **360/360**(9 个文件: 引擎 203 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色 34 · SSE 连接 7 · HTTP 9 + 14; 不配服务时 337 通过 + 23 跳过; 服务与测试库都不配时 308 通过 + 52 跳过); tsc 0 报错、eslint 0、`next build` 成功 | `vitest_cloud.txt` `build_cloud.txt` |
 | ROS 包纯逻辑单测 | 通过 | pytest **270/270**(home_care_band 126 · home_care_voice 63 · home_care_vision 56 · home_care_bringup 17 · 其余为 bridge / gazebo 既有用例 8); 不需要 ROS | — |
 | 三幕冒烟 10 轮(后端仿真) | 10/10 | **10/10**, 用时 16 s(2027-01-02 复测 10/10, 16 s; 停车延迟 0 ms) | `smoke_10_rounds_cloud.txt` |
 | 三幕自动演示(`tools/demo_autoplay.py`, 实时时钟) | 三结局各 3 幕通过 | **need 3/3**(2 min 26 s) · **declined 1/1**(第三幕) · **silent 1/1**(第三幕, 倒计时 → 升级); 全部为后端仿真 | `demo_autoplay_cloud.txt` |

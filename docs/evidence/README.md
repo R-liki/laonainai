@@ -4,7 +4,7 @@
 
 | 后缀 | 环境 | 能说明什么 |
 |---|---|---|
-| (无后缀) | RoboStack 机器(4 核 4 GB 无 GPU, Gazebo Classic 11.15) | 早期 Gazebo 真值 |
+| (无后缀) | RoboStack 机器(4 核 4 GB 无 GPU, Gazebo Classic 11.15) | 早期 Gazebo 真值; 例外: `llm_intent_eval*.txt` 无后缀但来自云端沙箱(2027-01-02) |
 | `_vm` | 本机 Ubuntu 22.04 虚拟机(12 vCPU, 7.7 GB, 无 GPU, 软件渲染, ROS 2 Humble + Gazebo Classic 11) | M0 / M1 / M5 / M6 的 Gazebo 真值与 Firefox 页面实测 |
 | `_cloud` / `_ab` | z.ai 云端 Linux 沙箱(2027-01-01; **无 ROS 2 / Gazebo / 麦克风 / 蓝牙 / GPU**; 内嵌 PostgreSQL; Chromium 无头) | 后端引擎 + HTTP + 页面 + 纯逻辑单测; **不是 Gazebo 真值, 更不是实机** |
 

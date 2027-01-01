@@ -25,7 +25,7 @@
 
 - **位置**:纯函数在 `src/server/core/llm/`(`intent_llm.ts` 调和、`chat.ts` 对话护栏、`speech_safety.ts` 播报安全、`grasp_planner.ts` 抓取策略),IO 在 `src/server/llm/`(`config.ts` 读环境变量、`client.ts` OpenAI 兼容客户端 + mock、`service.ts` 单例)。引擎本身保持确定性:LLM 只在 HTTP 层异步调用,结果经 `handleVoicePlan / applyChat / setGraspStrategy` 交给引擎。
 - **开关**:`HOME_CARE_LLM_BASE_URL / API_KEY / MODEL` 三项齐全才启用(`HOME_CARE_LLM_MODE=off|env|mock`);不配 = 关闭,语音照常走规则 `parseIntent`,不发任何网络请求。代码与文档不含密钥。运行期 `POST /api/llm {mode}`(管理员)切换,`GET /api/llm` 看状态(不回显密钥)。
-- **调和规则**(`reconcileIntent`):LLM 不可用 / 输出不合法 → 规则;两者一致 → 采用;**规则认出的关键意图(需要 / 不需要 / 不舒服 / 呼叫 / 取消 / 急停 / 吃药 / 拒服 / 取走 / 巡检)规则说了算**;LLM 给出关键意图默认不采纳(显式 `HOME_CARE_LLM_ALLOW_CRITICAL=1` 且置信度 ≥ 0.9 才可以);普通意图:规则认不出时置信度 ≥ 0.7、规则有结论时 ≥ 0.85 才改判。引擎侧 `resolvePlan` 再核一遍(意图清单 / 一致标记 / allowCritical / 物品可拿),不合法退回规则并记 `llm_plan_rejected`。
+- **调和规则**(`reconcileIntent`):LLM 不可用 / 输出不合法 → 规则;两者一致 → 采用;**规则认出的关键意图(需要 / 不需要 / 不舒服 / 呼叫帮助 / 取消 / 急停 / 吃药 / 拒服 / 我没事 / 是 / 不是; 取走与巡检是普通意图)规则说了算**;LLM 给出关键意图默认不采纳(显式 `HOME_CARE_LLM_ALLOW_CRITICAL=1` 且置信度 ≥ 0.9 才可以);普通意图:规则认不出时置信度 ≥ 0.7、规则有结论时 ≥ 0.85 才改判。引擎侧 `resolvePlan` 再核一遍(意图清单 / 一致标记 / allowCritical / 物品可拿),不合法退回规则并记 `llm_plan_rejected`。
 - **陪伴对话**(`POST /api/chat`,可单独关 `HOME_CARE_LLM_CHAT=0`):只在规则与 LLM 都认不出时触发;护栏:不诊断、不给剂量(命中换成固定文案),说症状 → `unwell`,要人帮忙 → `call_help`,提到 120 才带 120;回复逐句过播报安全(`checkSpeakable` / `sanitizeForSpeech`),不合格换兜底文案。决策与回复写 `llm_chat` 事件。
 - **抓取策略**:识别到物品后后台请求 LLM 给俯仰角 / 接近距离 / 提升高度 / 夹持 / 速度;`evaluateStrategy` 用在线 IK 复核(无碰撞且能放上托盘)才写入任务,否则用预设(`grasp_plan` 事件记 `llm_invalid_output / ik_… / llm_timeout`)。
 - **事件**:`voice_in` 在 LLM 开启时无论谁胜出都带 `via(rule|llm|llm_override)`、LLM 的意见与 `reconcile` 原因,便于回放与评测(`tools/llm_intent_eval.mjs`)。
@@ -45,7 +45,7 @@
 | `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带设备编号 A01/A02 |
 | `home_care_voice`(M2) | `/home/voice/say` → TTS 播报;唤醒(按键 / sherpa-onnx KWS)→ 录音 → ASR(sherpa-onnx 流式 zipformer;未安装时降级为文本注入)→ 回声过滤 → `/home/voice/in` 或直接 `POST /api/voice`。半双工:播报中静音麦克风,看门狗防止永久静音。图像不涉及;模型体积见包内 `scripts/install_models.sh --list` |
 | `home_care_vision`(M4, 骨架, 未在 ROS 里运行) | 检测接口 `Detector` + 剧本假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重与 torch);像素框 + 内参 → 方位 / 距离的纯几何(平面假设, 精度待测);隐私策略 `ImagePolicy`(图像不落盘、人体记录匿名)。默认只发自有话题 `/home/detect/vision/items` 与 `/home/detect/vision/persons`;往 bridge 消费的 `/home/detect/item_pose` 发布默认关闭(`publish_item_pose`, 开启需 TF 与 yaw, 且与 ArUco 节点互斥)。不做跌倒检测、不做人脸识别 |
-| `home_care_bringup`(M7) | 只做组合、不含 ROS 逻辑：`home_care_full.launch.py` 一次拉起 Gazebo 场景 + Nav2 + 机械臂 + 后端桥(`home_sim.launch.py`)、手环数据源(`band:=fake|bleak|none`)、语音节点(`voice:=true|false`), 参数原样透传, 手环与语音节点延后 22 s 等 Gazebo 与桥就绪; `FULL=true bash scripts/start_all.sh` 等价。结构单测 13 项(桩模块); **未在 ROS 2 里运行过** |
+| `home_care_bringup`(M7) | 只做组合、不含 ROS 逻辑：`home_care_full.launch.py` 一次拉起 Gazebo 场景 + Nav2 + 机械臂 + 后端桥(`home_sim.launch.py`)、手环数据源(`band:=fake|bleak|none`)、语音节点(`voice:=true|false`), 参数原样透传, 手环与语音节点延后 22 s 等 Gazebo 与桥就绪; `FULL=true bash scripts/start_all.sh` 等价。结构单测 17 项(桩模块); **未在 ROS 2 里运行过** |
 
 机械臂目前用**自带的碰撞检查 IK + 关节轨迹**, 没有用 MoveIt 2(环境里可装; 4 自由度臂用通用规划器收益不大)。
 

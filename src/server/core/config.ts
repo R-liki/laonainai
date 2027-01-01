@@ -13,7 +13,7 @@ export const DEFAULT_RULES: Rules = {
   medDeliveryDeadlineS: 600,
   fetchConfirmTimeoutS: 30,
   handoverTimeoutS: 20,
-  // 文档建议 0.08–0.10 m; tools/arm_reachability.py 显示 8 cm 时仅 64% 可抓, 故收紧到 5 cm。
+  // 文档建议 0.08–0.10 m; tools/arm_reachability.py 显示门限 8 cm 时遥控器仍可抓比例 67.3%, 故收紧到 5 cm。
   arrivalGateM: 0.05,
   arrivalGateDeg: 3,
   lowBatteryPct: 10,
