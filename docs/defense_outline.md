@@ -30,7 +30,7 @@
 | M2 语音闭环 | 接口与假后端完成；真模型待测 | 演示用接口注入文本（`POST /api/voice`）或 `ros2 topic pub /home/voice/text`；`home_care_voice` 有唤醒 / ASR / TTS 接口与假后端（单测 63 项），**没在真麦克风 + 真模型上跑过**：识别率、唤醒率、时延都说"待测" |
 | M3 LLM 对话与意图 | 完成单测与 mock 集成；真实模型待测 | 可插拔、默认关闭（§3.4）；55 条改写指令的 mock 评测只证明管线（§5.5），真实模型没配密钥没测（§5.6），不说"模型已验证" |
 | M4 视觉升级 | 骨架完成；检测准确率待测 | 识别用 ArUco（docs/architecture.md"ROS 节点"）；`home_care_vision` 只是骨架（检测接口 + 假检测器 + YOLO 占位，仓库不含权重），检测准确率"待测"，不说 YOLO 已跑通 |
-| M5 手环接入 + 紧急联系 + 隐私 | 后端与接入层完成；真手环待测 | 先问老人的状态机与接口已实现（§3.3）；`home_care_band` 有标准 GATT 适配器与假数据源，**真手环没测**；身份映射 AES-256-GCM 加密 + 角色分级见 docs/privacy.md，41 项测试通过（§5.2） |
+| M5 手环接入 + 紧急联系 + 隐私 | 后端与接入层完成；真手环待测 | 先问老人的状态机与接口已实现（§3.3）；`home_care_band` 有标准 GATT 适配器与假数据源，**真手环没测**；身份映射 AES-256-GCM 加密 + 角色分级 + 登录失败限速见 docs/privacy.md，61 项测试通过（§5.2） |
 | M6 家属端 / 护理端网页 | 四个页面完成 | `/family` 有两份浏览器实测记录（§5.4）；`/screen`、`/login`、`/console` 云端 Chromium 实测 14/14，含配置令牌后的登录与角色放行（§5.5）；真机触屏体验待测 |
 | M7 联调 + 指标 + 答辩材料 | 工具与材料就位；Gazebo 连跑待测 | 本提纲与 `tools/collect_metrics.py` 属于 M7；后端仿真三幕冒烟 10/10，连续 20 次 Gazebo 三幕还没跑（§5.6） |
 
@@ -85,13 +85,13 @@
 | 3.2 | 回声防线（三层） | ① 播报文案里不含指令词，`tests/speech_scan.test.ts` 静态审计；② 运行期闸门：`Engine.say` 对含指令片段的文案拒绝播报，只记 `say_blocked`；③ `isEcho`：是近期播报原文子串的输入按回声丢弃。关键意图（需要 / 不需要 / 我没事 / 呼叫帮助 / 取消 / 急停）因此不会被机器人自己的话触发；LLM 开启时回声检查先于模型调用 | 麦克风会把机器人自己的播报收回来：第三幕问"要不要打 120"，播报若含"需要"就会自我确认。先判"不需要"类否定，再判"需要" | docs/architecture.md"意图""回声防线"；docs/review_log.md 第 3 轮 |
 | 3.3 | 先问老人，再拨 120 | 手环连续异常 → 停车收臂询问；老人的回答决定走向；沉默先倒计时再升级；家属可随时停止呼叫；全程写 events 表 | 沉默自动拨号有伦理与误报风险；老人说"不需要"就不联系任何人 | docs/项目计划.md §4、§11 风险表；docs/architecture.md"紧急联系先问老人" |
 | 3.4 | LLM 可插拔、默认关闭 | `HOME_CARE_LLM_BASE_URL / API_KEY / MODEL` 三项齐全才启用，不配 = 关闭、不发任何网络请求，语音照常走规则 `parseIntent`；LLM 只在 HTTP 层异步调用，引擎保持确定性；调和规则：LLM 不可用或输出不合法 → 规则，**规则认出的关键意图规则说了算，LLM 给出关键意图默认不采纳**；普通意图规则认不出时置信度 ≥ 0.7、规则有结论时 ≥ 0.85 才改判；`POST /api/llm {mode}` 运行期切换 | 没有模型也能把三幕跑完；任何一家 OpenAI 兼容接口都能接；模型不能替老人或规则决定"呼叫 / 取消 / 急停" | docs/architecture.md"LLM 可插拔层"；docs/privacy.md §6；docs/项目计划.md §6 决策 4、§8 M3 |
-| 3.5 | 角色分级与身份加密 | 家属 / 护理 / 管理员三级（级别 1 / 2 / 3），令牌走 `x-api-key`，常量时间比较；"编号 ↔ 称呼 / 家属联系方式"单独放 `identity` schema，AES-256-GCM 加密（每个值独立随机 12 字节 IV、16 字节校验标签，并绑定行与字段） | 业务表里只有"A01 心率偏快"；数据库或备份外流时泄露的是密文；家属看不到原始读数与联系方式 | docs/privacy.md §3、§4；src/server/api/roles.ts |
+| 3.5 | 角色分级与身份加密 | 家属 / 护理 / 管理员三级（级别 1 / 2 / 3），令牌走 `x-api-key`，常量时间比较；登录失败限速（60 s 内 20 个不同错令牌 → 60 s 429，成功过的令牌不受连累）；"编号 ↔ 称呼 / 家属联系方式"单独放 `identity` schema，AES-256-GCM 加密（每个值独立随机 12 字节 IV、16 字节校验标签，并绑定行与字段） | 业务表里只有"A01 心率偏快"；数据库或备份外流时泄露的是密文；家属看不到原始读数与联系方式 | docs/privacy.md §3、§4；src/server/api/roles.ts |
 | 3.6 | 大脑沿用 Next.js + PostgreSQL，不重写成 ROS 节点 | 已验证、有测试的引擎继续当大脑；ROS 侧只做执行 | 避免"双大脑"；医护那套 Python 引擎只作参考 | docs/项目计划.md §6 决策 1 |
 | 3.7 | 布局唯一真源 | 改布局只改 `tools/home_layout.py`，再依次生成后端 JSON / world / 地图 / Nav2 足迹 / URDF | 不出现"地图改了、后端没改" | docs/architecture.md；README.md"改布局" |
 | 3.8 | 到位误差用真值评估 | 验收脚本用 Gazebo 真值判定；识别时同时上报机器人位姿，在线解 IK | 机器人自报误差明显偏小：巡检 2 圈真值平均 3.0 cm，机器人自估平均 2.4 cm | docs/review_log.md 第 6 轮；docs/evidence/gazebo_patrol2_m1_vm.txt |
 
 **3.2 展开讲（`isEcho` 参数；docs/architecture.md"回声防线"）**
-- 触发条件：≥ 6 字，且是 8 s 内播报原文的子串（窗口按字数加长：8 s + 250 ms/字，上限 20 s），命中记 `voice_echo_ignored`。
+- 触发条件：≥ 6 字，且是 8 s 内播报原文的子串（窗口按字数加长：8 s + 250 ms/字，上限 30 s），命中记 `voice_echo_ignored`。
 - 静态审计的范围：源码里所有会播报的文案，整句（不足 6 字）与任意 2–5 字片段都不得命中任何意图。
 
 **3.3 展开讲（状态机与默认参数；docs/architecture.md"紧急联系先问老人"）**
@@ -152,14 +152,14 @@
 
 | 项目 | 结果 | 出处 |
 |---|---|---|
-| 自动化测试 | vitest 281/281：8 个测试文件全部通过（引擎 145 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色 21 · HTTP 8 + 14） | docs/evidence/vitest_cloud.txt |
+| 自动化测试 | vitest 360/360：9 个测试文件全部通过（引擎 203 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色与限速 34 · SSE 连接 7 · HTTP 9 + 14） | docs/evidence/vitest_cloud.txt |
 | 三幕冒烟 10 轮 | 10/10；用时 16 s；停车延迟最大 0 ms；巡检一圈 87–89.5 s（仿真时间） | docs/evidence/smoke_10_rounds_cloud.txt |
 | 紧急联系场景 | 9/9 项断言通过 | docs/evidence/emergency_scenarios_cloud.txt |
-| ROS 包纯逻辑单测（不需要 ROS） | pytest 253/253（band 126、voice 63、vision 56、gazebo / bridge 既有 8） | docs/evidence/pytest_ros_cloud.txt |
+| ROS 包纯逻辑单测（不需要 ROS） | pytest 270/270（band 126、voice 63、vision 56、bringup 17、gazebo / bridge 既有 8） | docs/evidence/pytest_ros_cloud.txt |
 | 假手环 → 真实后端链路（`/api/bracelet/ingest`） | 8 项全过：正常读数、未佩戴、低电量通知、urgent 告警、恢复、停报 11 s 后按离线 | docs/evidence/fake_band_cloud.txt |
-| 身份加密 / 角色分级 | 两个测试文件 41 项全部通过（需第二个测试库） | docs/evidence/identity_roles_cloud.txt |
+| 身份加密 / 角色分级与限速 / SSE 重连 | 三个测试文件 61 项全部通过（需第二个测试库） | docs/evidence/identity_roles_cloud.txt |
 | `/screen` `/login` `/console`（Chromium 无头，含配置令牌的登录） | 14/14；根字号 16 → 18 px（A+）；家属令牌落地 /screen 且称呼可见；家属 403 / 管理员 200 | docs/evidence/pages_ab.txt |
-| LLM 改写指令评测（mock 脚本） | 55/55；规则单独正确 44/55；**只证明评测管线，不代表模型能力**；真实模型待测 | docs/evidence/llm_intent_eval_mock.txt |
+| LLM 改写指令评测（mock 脚本） | 55/55；规则单独正确 54/55（2027-01-02 补 10 句口语说法）；**只证明评测管线，不代表模型能力**；真实模型待测 | docs/evidence/llm_intent_eval_mock.txt |
 | 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | docs/evidence/geometry_cloud.txt |
 | 运行中后端采集（仿真执行器一轮） | 巡检到点 4/4、取物送达 1/1、急停响应最大 0 ms（仿真时钟）；到位误差为仿真注入值 | docs/evidence/metrics_cloud.txt |
 
@@ -240,7 +240,7 @@
 
 **已知工程局限**（docs/privacy.md §8）
 - 没有 HTTPS，令牌与明文称呼在网络上明文传输，只应在可信局域网使用。
-- 令牌没有锁定 / 限速 / 审计；没有"谁在什么时候改了身份映射"的记录（只有带编号的事件）。
+- 令牌有登录失败限速（内存、单进程：60 s 内 20 个不同错令牌 → 60 s 内该客户端地址凡带令牌一律 429；封禁前 10 分钟成功过的令牌照常，所以已登录的页面与机器人桥不受连累；默认所有直连客户端共用一个桶），但没有审计；没有"谁在什么时候改了身份映射"的记录（只有带编号的事件）。
 - 密钥与数据库通常在同一台主机：加密保护的是数据库或备份泄露的场景，防不了拿到主机权限的人。
 - 浏览器 SSE 带不了请求头，`/api/events/stream` 认 `?token=`，令牌会出现在访问日志里。
 

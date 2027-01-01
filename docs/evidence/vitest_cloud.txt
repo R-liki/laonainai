@@ -1,12 +1,14 @@
+# vitest 全量(含 HTTP 用例: HOME_CARE_URL=http://127.0.0.1:3000; 专用测试库: HOME_CARE_TEST_DATABASE_URL=…5433/app_db) · 环境: 云端沙箱 · 后端仿真执行器 · 2027-01-02 01:40
+# 命令: source scripts/env.sh; HOME_CARE_URL=http://127.0.0.1:3000 HOME_CARE_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/app_db npx vitest run
 
  RUN  v5.1.2 /home/z/projects/draft-9449f967-e497-4c20-9a99-3f88f5700819/laonainai
 
 
- Test Files  8 passed (8)
-      Tests  281 passed (281)
-   Start at  23:28:09
-   Duration  12.03s (tests 96%, import 4%)
+ Test Files  9 passed (9)
+      Tests  360 passed (360)
+   Start at  01:38:26
+   Duration  13.68s (tests 96%, import 3%)
 
-    Isolate  8 workers spawned · ~109ms startup each (spawn + environment, per file)
-             at least ~761ms faster with isolate: false — reuses workers across files instead of one per file
+    Isolate  9 workers spawned · ~111ms startup each (spawn + environment, per file)
+             at least ~891ms faster with isolate: false — reuses workers across files instead of one per file
 

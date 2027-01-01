@@ -1,14 +1,14 @@
-round 01 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
+round 01 PASS  停车延迟 0 ms  巡检 88 s(仿真)
 round 02 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
-round 03 PASS  停车延迟 0 ms  巡检 88 s(仿真)
-round 04 PASS  停车延迟 0 ms  巡检 88 s(仿真)
-round 05 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
-round 06 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
+round 03 PASS  停车延迟 0 ms  巡检 88.5 s(仿真)
+round 04 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
+round 05 PASS  停车延迟 0 ms  巡检 88 s(仿真)
+round 06 PASS  停车延迟 0 ms  巡检 88 s(仿真)
 round 07 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
-round 08 PASS  停车延迟 0 ms  巡检 88 s(仿真)
-round 09 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
-round 10 PASS  停车延迟 0 ms  巡检 89 s(仿真)
+round 08 PASS  停车延迟 0 ms  巡检 87.5 s(仿真)
+round 09 PASS  停车延迟 0 ms  巡检 88 s(仿真)
+round 10 PASS  停车延迟 0 ms  巡检 88.5 s(仿真)
 
-三幕连续 10 轮: 通过 10/10; 用时 15 s
-停车延迟最大 0 ms; 巡检一圈 87.5–89 s (仿真时间)
+三幕连续 10 轮: 通过 10/10; 用时 16 s
+停车延迟最大 0 ms; 巡检一圈 87.5–88.5 s (仿真时间)
 说明: 以上为后端仿真执行器结果, 不代表 Gazebo / Nav2 / MoveIt 实测。

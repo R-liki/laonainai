@@ -14,7 +14,7 @@
 | M2 | 语音闭环（ASR / TTS / 唤醒） | 🔶 接口与假后端完成（`home_care_voice`，单测 63 项，WAV / 文本注入可驱动三幕）；sherpa-onnx 真模型、真麦克风**未运行（云端无 ROS）→ 识别率 / 唤醒率 / 时延待测** |
 | M3 | LLM 对话与意图（默认关闭，可插拔） | ✅ 完成单测与 mock 集成：调和规则、护栏、播报安全、抓取策略（单测 68 + HTTP 14）；mock 评测 55/55 只证明管线，**真实模型待测（未配密钥）** |
 | M4 | 视觉升级（YOLO + ArUco 兜底） | 🔶 骨架（接口 / 假检测器 / 几何 / 隐私策略 + `tools/set_camera_resolution.py`）；**未装 torch / ultralytics、无权重 → 检测准确率待测**（抓取仍走 ArUco + 固定位置预设） |
-| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | ✅ 紧急联系 9/9；`home_care_band`（标准 GATT + 假数据源，单测 126 项，**真手环未测**）；身份映射 AES-256-GCM 加密 + 家属 / 护理 / 管理员分级（41 项） |
+| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | ✅ 紧急联系 9/9；`home_care_band`（标准 GATT + 假数据源，单测 126 项，**真手环未测**）；身份映射 AES-256-GCM 加密 + 家属 / 护理 / 管理员分级 + 登录失败限速（身份 / 角色 / SSE 重连共 61 项） |
 | M6 | 家属端 / 护理端网页 + 机器人屏幕 | ✅ `/family`、`/screen`（老人大屏）、`/login`、`/console`（6 页签）；Chromium 无头实测 8/8 与 14/14（含强制模式登录）；Firefox 版 `family_page_check.mjs` 在云端**未运行** |
 | M7 | 三幕联调 + 实测指标 + 答辩材料 | 🔶 指标采集脚本、答辩提纲、证据文件已就位；Gazebo 三幕 20 次连跑与真实语音时延**待测（云端无 Gazebo）** |
 
@@ -42,6 +42,10 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 - **LLM（默认关闭）**：`.env` 里同时配置 `HOME_CARE_LLM_BASE_URL / API_KEY / MODEL` 才启用（OpenAI 兼容接口）；不配置时语音全走规则意图，不发任何网络请求。关键意图（需要 / 不需要 / 呼叫 / 急停 / 取消…）只认规则，LLM 不能改判（`HOME_CARE_LLM_ALLOW_CRITICAL=1` 才可以，默认关）。
 - **身份加密**：称呼与家属联系方式用 AES-256-GCM 存库，密钥在 `HOME_CARE_IDENTITY_KEY` 或自动生成的 `.secrets/identity.key`（务必备份；丢失后称呼无法恢复，需重新填写）。
 - ROS 侧新包：`home_care_band`（手环：`source:=fake|bleak`）、`home_care_voice`（语音：未装 sherpa-onnx 时自动降级为文本注入）、`home_care_vision`（视觉骨架）。
+- **登录失败限速**：强制模式下同一客户端 60 s 内出示 20 个不同错令牌，之后 60 s 凡带令牌的请求 429（近 10 分钟成功过的令牌照常）；直连共用一个桶，部署在会覆盖 `x-forwarded-for` 的反向代理后面时设 `HOME_CARE_TRUST_PROXY=1` 才按地址分桶（[`docs/privacy.md`](docs/privacy.md) §8）。
+- **三幕演示自动脚本**：`python3 tools/demo_autoplay.py --act all --speed 2 --outcome need`（`--outcome declined|silent` 演另两种结局；需要后端已启动，会 reset 数据）。
+- **完整打包 / 离线还原**：`bash tools/package_release.sh` → `dist/laonainai_<日期>_<哈希>.{bundle,_src.tar.gz,SHA256SUMS,README.md}`；拿到 `.bundle` 的人 `git clone <bundle> laonainai` 即得完整仓库。
+- **挑战杯材料**（[`docs/competition/`](docs/competition/)）：`挑战杯项目申报书(填写稿).docx`（18 页，团队 / 学校等为【待填写】）、`答辩PPT.pptx`（14 页）、示意图 `images/*.png`；文中数字全部来自 [`docs/evidence/`](docs/evidence/) 的实测记录并标注环境，没测的写“待测”。
 
 ## 常用接口（POST 一律 `Content-Type: application/json`）
 

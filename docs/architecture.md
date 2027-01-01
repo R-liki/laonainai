@@ -19,7 +19,7 @@
 - **取物**:nav_p1 → arrive_check(门限 + IK 可抓性)→ detect → confirm → grasp → place_tray → stow → nav_p2 → handover。
 - **布局唯一真源**:`tools/home_layout.py` → 后端 JSON / world / 地图 / Nav2 足迹 / 机器人 URDF。
 - **数据**:业务表在 `public`,只存编号;称呼与家属联系方式在 `identity` schema,用 **AES-256-GCM** 加密(密钥 = `HOME_CARE_IDENTITY_KEY` 或 `.secrets/identity.key`;AAD 绑定行与字段;老库明文惰性迁移)。原始读数与事件流保留 24 h。
-- **鉴权 / 角色**(`src/server/api/roles.ts`、`dispatch.ts`):不配令牌 = 演示模式(匿名即 admin,与旧版一致);配了任意 `HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN`(旧 `HOME_CARE_API_TOKEN` 等价 admin)即强制模式:匿名 401、角色不够 403。家属 = 总览(含称呼)/ 通知 / 告警 / 家属动作;护理 = 另加原始读数 / 事件流 / 导出 / 服药计划;管理员 = 另加仿真 / reset / 参数 / 执行器 / LLM / 身份映射。`GET /api/whoami` 公开,回当前角色与能力。浏览器 `EventSource` 带不了请求头,只有 `events/stream` 认查询参数 `?token=`。
+- **鉴权 / 角色**(`src/server/api/roles.ts`、`dispatch.ts`):不配令牌 = 演示模式(匿名即 admin,与旧版一致);配了任意 `HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN`(旧 `HOME_CARE_API_TOKEN` 等价 admin)即强制模式:匿名 401、角色不够 403。家属 = 总览(含称呼)/ 通知 / 告警 / 家属动作;护理 = 另加原始读数 / 事件流 / 导出 / 服药计划;管理员 = 另加仿真 / reset / 参数 / 执行器 / LLM / 身份映射。`GET /api/whoami` 公开,回当前角色与能力。浏览器 `EventSource` 带不了请求头,只有 `events/stream` 认查询参数 `?token=`。强制模式带登录失败限速(`roles.ts` 的 `attemptLimiter`,内存):同一客户端地址 60 s 内出示 20 个不同错令牌 → 之后 60 s 凡带令牌的请求一律 429 `too_many_attempts`(封禁前 10 分钟成功过的令牌除外, 已登录页面与机器人桥不受连累);地址默认一律 `local`(不认 `x-forwarded-for`,直连时该头由客户端决定),只设 `HOME_CARE_TRUST_PROXY=1`(反向代理会覆盖该头)时按第一个地址分桶。
 
 ## LLM 可插拔层(默认关闭,M3)
 
@@ -45,6 +45,7 @@
 | `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带设备编号 A01/A02 |
 | `home_care_voice`(M2) | `/home/voice/say` → TTS 播报;唤醒(按键 / sherpa-onnx KWS)→ 录音 → ASR(sherpa-onnx 流式 zipformer;未安装时降级为文本注入)→ 回声过滤 → `/home/voice/in` 或直接 `POST /api/voice`。半双工:播报中静音麦克风,看门狗防止永久静音。图像不涉及;模型体积见包内 `scripts/install_models.sh --list` |
 | `home_care_vision`(M4, 骨架, 未在 ROS 里运行) | 检测接口 `Detector` + 剧本假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重与 torch);像素框 + 内参 → 方位 / 距离的纯几何(平面假设, 精度待测);隐私策略 `ImagePolicy`(图像不落盘、人体记录匿名)。默认只发自有话题 `/home/detect/vision/items` 与 `/home/detect/vision/persons`;往 bridge 消费的 `/home/detect/item_pose` 发布默认关闭(`publish_item_pose`, 开启需 TF 与 yaw, 且与 ArUco 节点互斥)。不做跌倒检测、不做人脸识别 |
+| `home_care_bringup`(M7) | 只做组合、不含 ROS 逻辑：`home_care_full.launch.py` 一次拉起 Gazebo 场景 + Nav2 + 机械臂 + 后端桥(`home_sim.launch.py`)、手环数据源(`band:=fake|bleak|none`)、语音节点(`voice:=true|false`), 参数原样透传, 手环与语音节点延后 22 s 等 Gazebo 与桥就绪; `FULL=true bash scripts/start_all.sh` 等价。结构单测 13 项(桩模块); **未在 ROS 2 里运行过** |
 
 机械臂目前用**自带的碰撞检查 IK + 关节轨迹**, 没有用 MoveIt 2(环境里可装; 4 自由度臂用通用规划器收益不大)。
 

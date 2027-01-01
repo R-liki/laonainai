@@ -75,13 +75,15 @@
 
 | 指标 | 验收线 | 云端实测 | 证据 |
 |---|---|---|---|
-| 自动化测试(引擎 + 随机压力 + 回声审计 + LLM 单测 + HTTP/数据库 + 身份/角色) | 全部通过 | vitest **281/281**(8 个文件; 不配服务与测试库时 238 通过 + 43 跳过); tsc 0 报错、eslint 0、`next build` 成功 | `vitest_cloud.txt` `build_cloud.txt` |
-| ROS 包纯逻辑单测 | 通过 | pytest **253/253**(home_care_band 126 · home_care_voice 63 · home_care_vision 56 · 其余为 bridge / gazebo 既有用例 8); 不需要 ROS | — |
-| 三幕冒烟 10 轮(后端仿真) | 10/10 | **10/10**, 用时 16 s | `smoke_10_rounds_cloud.txt` |
+| 自动化测试(引擎 + 随机压力 + 回声审计 + LLM 单测 + HTTP/数据库 + 身份/角色) | 全部通过 | vitest **360/360**(9 个文件: 引擎 203 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色 34 · SSE 连接 7 · HTTP 9 + 14; 不配服务与测试库时 337 通过 + 23 跳过); tsc 0 报错、eslint 0、`next build` 成功 | `vitest_cloud.txt` `build_cloud.txt` |
+| ROS 包纯逻辑单测 | 通过 | pytest **270/270**(home_care_band 126 · home_care_voice 63 · home_care_vision 56 · home_care_bringup 17 · 其余为 bridge / gazebo 既有用例 8); 不需要 ROS | — |
+| 三幕冒烟 10 轮(后端仿真) | 10/10 | **10/10**, 用时 16 s(2027-01-02 复测 10/10, 16 s; 停车延迟 0 ms) | `smoke_10_rounds_cloud.txt` |
+| 三幕自动演示(`tools/demo_autoplay.py`, 实时时钟) | 三结局各 3 幕通过 | **need 3/3**(2 min 26 s) · **declined 1/1**(第三幕) · **silent 1/1**(第三幕, 倒计时 → 升级); 全部为后端仿真 | `demo_autoplay_cloud.txt` |
+| 登录失败限速(强制模式, curl 实测) | 20 个不同错令牌 → 429 | 第 20 个 **429**; 封禁期内成功过的令牌 **200**、公开接口 200; 60 s 后恢复 401 | `rate_limit_cloud.txt` |
 | 紧急联系场景 | 9 项断言 | **9/9**("不需要"零通知零呼叫、沉默 15 + 10 s、24 h 正常数据误拨 0 次) | `emergency_scenarios_cloud.txt` |
-| 家属端页面(Chromium 159 无头) | 8 项 | **8/8**; 告警 → 横幅最大 **294 ms**(同机测量) | `family_page_ab.txt` `shot_ab_family_*.png` |
+| 家属端页面(Chromium 159 无头) | 8 项 | **8/8**; 告警 → 横幅最大 **286 ms**(同机测量, 2027-01-02 复测) | `family_page_ab.txt` `shot_ab_family_*.png` |
 | 老人大屏 / 登录 / 控制台(Chromium 无头) | — | **14/14**: 大字缩放(根字号 16 → 18 px)、急停、健康询问按"不需要"、取物确认到"拿到了"、服药按"我吃了"、6 页签切换、演示模式提示、未登录 → 请先登录、错口令 → 口令无效、家属口令落地 /screen 且称呼可见、家属 403 / 管理员 200(复测 14/14) | `pages_ab.txt` `shot_ab_screen_*.png` `shot_ab_console_*.png` `shot_ab_login_*.png` |
-| 改写指令意图评测(55 条) | ≥ 90% | mock **55/55**(只证明评测管线; 规则单独正确 44/55); **真实模型待测**(未配密钥, `llm_intent_eval.txt`) | `llm_intent_eval_mock.txt` `llm_intent_eval.txt` |
+| 改写指令意图评测(55 条) | ≥ 90% | mock **55/55**(只证明评测管线; 规则单独正确 54/55, 2027-01-02 补 10 句口语说法后复测); **真实模型待测**(未配密钥, `llm_intent_eval.txt`) | `llm_intent_eval_mock.txt` `llm_intent_eval.txt` |
 | 播报文案回声风险 | 0 条 | 静态审计 **0 条违规**; 随机压力 150 种子 × 1500 步 `say_blocked` **0 次** | `vitest_cloud.txt` |
 | 运行中后端指标(仿真执行器一轮) | — | 巡检到点 **4/4**、取物送达 **1/1**、告警 2(确认 1 / 升级 1)、急停响应最大 0 ms(仿真时钟); 到位误差为仿真注入值, 无意义 | `metrics_cloud.txt` |
 | 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | 全部通过 | `geometry_cloud.txt` |
