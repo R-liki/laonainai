@@ -31,14 +31,19 @@ stop_group gazebo 12
 stop_group server 6
 stop_group db 6
 
-# 兜底：本仓库路径下仍在跑的节点（例如上次异常退出留下的）
+# 兜底：带 LAONAINAI_STACK 标记的进程（start_all.sh 注入环境，子进程都会继承），例如 launch 退出后被过继给 init 的
+# Nav2 lifecycle_manager；再加按命令行的旧模式（覆盖没有标记的旧残留）。只碰本仓库启动的进程。
 leftovers="$(pgrep -f "ros2 launch home_care_gazebo|home_care_bridge/lib/home_care_bridge/|scripts/start_db.mjs" || true)"
-if [ -n "$leftovers" ]; then
-  echo "发现残留进程，发送 TERM: $leftovers"
+for d in /proc/[0-9]*; do
+  pid="${d#/proc/}"; [ "$pid" = "$$" ] && continue
+  grep -zqx "LAONAINAI_STACK=1" "$d/environ" 2>/dev/null && leftovers="$leftovers $pid"
+done
+leftovers="$(echo $leftovers | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+if [ -n "${leftovers// /}" ]; then
+  echo "发现残留进程，发送 TERM:$leftovers"
   kill -TERM $leftovers 2>/dev/null || true
   sleep 3
-  leftovers="$(pgrep -f "ros2 launch home_care_gazebo|home_care_bridge/lib/home_care_bridge/|scripts/start_db.mjs" || true)"
-  [ -n "$leftovers" ] && kill -KILL $leftovers 2>/dev/null || true
+  for pid in $leftovers; do kill -0 "$pid" 2>/dev/null && { echo "  $pid 不响应 TERM，发送 KILL"; kill -KILL "$pid" 2>/dev/null || true; }; done
 fi
 
 echo "--- 端口检查:"

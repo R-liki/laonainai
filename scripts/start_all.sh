@@ -12,6 +12,8 @@ GUI="${GUI:-false}"
 RVIZ="${RVIZ:-false}"
 API="${HOME_CARE_URL:-http://127.0.0.1:3000}"
 mkdir -p logs
+# 标记: 本脚本启动的所有进程(含 launch 退出后被过继给 init 的 Nav2 节点)都带这个环境变量, stop_all.sh 据此清残留
+export LAONAINAI_STACK=1
 
 set +u; source scripts/env.sh; set -u
 
