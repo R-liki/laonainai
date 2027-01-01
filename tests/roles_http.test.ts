@@ -2,12 +2,14 @@
 // 需要专用测试库(全新的空库, 首次自动建表; 会清空它的业务数据与身份映射):
 //   HOME_CARE_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/app_db npx vitest run tests/roles_http.test.ts
 // 注意: 不调用 /api/events/stream(SSE 流会挂住; 它的最低角色在 tests/identity.test.ts 的路由表里查)。
+// 第一组(登录失败限速 attemptLimiter / clientAddress)是纯函数与内存对象, 不需要数据库, 不给测试库也会跑。
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ATTEMPT_BLOCK_MS, ATTEMPT_MAX_ENTRIES, ATTEMPT_MAX_FAILURES, ATTEMPT_MESSAGE, ATTEMPT_WINDOW_MS, KNOWN_GOOD_MAX, KNOWN_GOOD_MS, attemptLimiter, clientAddress, knownGood, tokenKey } from "@/server/api/roles";
 
 const TEST_URL = process.env.HOME_CARE_TEST_DATABASE_URL;
 type Json = Record<string, any>;
@@ -31,12 +33,13 @@ const key = (token: string) => ({ "x-api-key": token });
 const names = (s: Json) => Object.fromEntries(s.elders.map((e: Json) => [e.elderId, e.name ?? null]));
 const rows = async () => (await pg.query("select elder_id, display_name, family_contact from identity.elder_identity order by elder_id")).rows as { elder_id: string; display_name: string; family_contact: string | null }[];
 const mode = async (file: string) => ((await stat(file)).mode & 0o777).toString(8);
-/** 每个用例从干净的环境开始: 没有任何令牌(演示模式), 密钥文件指向临时目录。不要直接传给 beforeEach: vitest 会把上下文当第一个参数传进来。 */
+/** 每个用例从干净的环境开始: 没有任何令牌(演示模式), 密钥文件指向临时目录, 登录失败限速的记录清空。不要直接传给 beforeEach: vitest 会把上下文当第一个参数传进来。 */
 function resetEnv() {
   vi.unstubAllEnvs();
   vi.stubEnv("DATABASE_URL", TEST_URL!);
   vi.stubEnv("HOME_CARE_IDENTITY_KEY_FILE", keyFile);
   for (const t of TOKENS) vi.stubEnv(t, ""); // 清掉 shell 里可能带的令牌
+  attemptLimiter.reset(); // 上一个用例留下的封禁不影响下一个用例
 }
 /** 预期会有的提示: 静音并统计 */
 function quietWarn() {
@@ -44,8 +47,9 @@ function quietWarn() {
 }
 
 beforeAll(async () => {
+  if (!TEST_URL) return; // 没给测试库: 需要库的两组用例被 skipIf 跳过, 只有不需要库的那组在跑, 不连库
   // @/db 在模块加载时读 DATABASE_URL: 必须在动态 import 之前 stub
-  vi.stubEnv("DATABASE_URL", TEST_URL!);
+  vi.stubEnv("DATABASE_URL", TEST_URL);
   ({ dispatch } = await import("@/server/api/dispatch"));
   identity = await import("@/server/identity");
   const { ensureSchema } = await import("@/server/ensure-schema");
@@ -61,10 +65,144 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.unstubAllEnvs();
+  if (!TEST_URL) return; // 没连过库(见 beforeAll)
   await pg?.end();
   const { pool } = await import("@/db");
   await pool.end();
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("登录失败限速: attemptLimiter(内存)与 clientAddress(纯函数, 不需要数据库)", () => {
+  afterEach(() => attemptLimiter.reset());
+
+  it("clientAddress: 默认(没设 HOME_CARE_TRUST_PROXY=1)不认 x-forwarded-for → 一律 local(直连时该头由客户端决定, 认了就能靠轮换地址绕过限速); 设了才取第一个地址(带端口的去掉端口), 控制字符去掉、超长截断", () => {
+    const req = (headers: Record<string, string>) => new Request("http://x/api/whoami", { headers });
+    // 默认不信任该头: 头填什么都一样(伪造的地址进不了限速表)
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", ""); // 壳里若带了该变量, 缺省环境这一段就不成立了
+    try {
+      for (const h of [{}, { "x-forwarded-for": "203.0.113.7, 10.0.0.1" }, { "x-forwarded-for": "1.2.3.4:5678" }, { "x-forwarded-for": "[::1]:443" }] as Record<string, string>[]) {
+        expect(clientAddress(req(h)), JSON.stringify(h)).toBe("local"); // 环境变量缺省 = process.env(没设)
+        expect(clientAddress(req(h), {}), JSON.stringify(h)).toBe("local");
+        for (const v of ["", "0", "true", "yes"]) expect(clientAddress(req(h), { HOME_CARE_TRUST_PROXY: v }), `${JSON.stringify(h)}=${v}`).toBe("local"); // 只认 1
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // 显式信任(部署在会覆盖该头的反向代理后面)才按第一个地址计
+    const trust = { HOME_CARE_TRUST_PROXY: "1" };
+    const addr = (headers: Record<string, string>) => clientAddress(req(headers), trust);
+    expect(addr({})).toBe("local");
+    expect(addr({ "x-forwarded-for": "" })).toBe("local");
+    expect(addr({ "x-forwarded-for": ", 10.0.0.1" })).toBe("local"); // 第一个地址是空的
+    expect(addr({ "x-forwarded-for": "203.0.113.7, 10.0.0.1" })).toBe("203.0.113.7");
+    expect(addr({ "x-forwarded-for": "  198.51.100.9 ,10.0.0.1" })).toBe("198.51.100.9");
+    expect(addr({ "x-forwarded-for": "1.2.3.4:5678" })).toBe("1.2.3.4"); // 有的代理会带端口
+    expect(addr({ "x-forwarded-for": "[::1]:443" })).toBe("::1");
+    expect(addr({ "x-forwarded-for": "2001:db8::1" })).toBe("2001:db8::1");
+    // 该头由客户端提供, 会当 Map 的键并进日志: 控制字符去掉、最长 64 个字符(请求头的值只能是 latin1)
+    expect(addr({ "x-forwarded-for": "1.2.3.4\tforged log line" })).toBe("1.2.3.4forged log line");
+    expect(addr({ "x-forwarded-for": `x${"\t"}y`.repeat(100) })).toBe("xy".repeat(32));
+    // 只看 x-forwarded-for: 别的转发头不作数
+    expect(addr({ "x-real-ip": "203.0.113.9", forward: "for=203.0.113.9" })).toBe("local");
+  });
+
+  it("滑动窗口: 60 s 内第 20 次失败才开始封禁, 封禁 60 s 后自动解除; 跨出窗口的旧失败不再计; 只封这个地址", () => {
+    let now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now); // 只换时钟, 不发请求、不碰数据库
+    try {
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES; i++) expect(attemptLimiter.noteFailure("a", `k${i}`), `第 ${i} 次`).toBe(false);
+      expect(attemptLimiter.isBlocked("a")).toBe(false);
+      now += ATTEMPT_WINDOW_MS + 1; // 之前的 19 次已滑出 60 s 窗口
+      expect(attemptLimiter.noteFailure("a", "k-new")).toBe(false); // 窗口里只剩这一次
+      expect(attemptLimiter.isBlocked("a")).toBe(false);
+      for (let i = 2; i < ATTEMPT_MAX_FAILURES; i++) attemptLimiter.noteFailure("a", `fresh-${i}`); // 再 18 个不同的, 窗口里共 19 个
+      expect(attemptLimiter.noteFailure("a", "k-final")).toBe(true); // 第 20 个不同的错令牌: 开始封禁
+      expect(attemptLimiter.isBlocked("a")).toBe(true);
+      now += ATTEMPT_BLOCK_MS - 1;
+      expect(attemptLimiter.isBlocked("a")).toBe(true);
+      now += 1;
+      expect(attemptLimiter.isBlocked("a")).toBe(false); // 封禁到期(当初那 20 个也早已出窗, 不会立刻再封)
+      expect(attemptLimiter.noteFailure("a", "k-after")).toBe(false);
+      // 别的地址各自计数: b 只有 1 次失败, 不受 a 影响
+      expect(attemptLimiter.noteFailure("b", "kb")).toBe(false);
+      expect(attemptLimiter.isBlocked("b")).toBe(false);
+      attemptLimiter.reset();
+      expect(attemptLimiter.isBlocked("a")).toBe(false);
+      expect(attemptLimiter.isBlocked("b")).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("同一个错令牌在窗口内只算一次: 过期令牌的页面反复轮询不会封禁; 穷举(每次换令牌)第 20 个不同的才封; 指纹不等于令牌本身", () => {
+    let now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const stale = tokenKey("expired-token-from-an-old-page");
+      for (let i = 0; i < 500; i++) expect(attemptLimiter.noteFailure("local", stale)).toBe(false); // 页面每秒轮询也只算 1 次
+      expect(attemptLimiter.isBlocked("local")).toBe(false);
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES - 1; i++) expect(attemptLimiter.noteFailure("local", tokenKey(`guess-${i}`)), `第 ${i} 个`).toBe(false); // 窗口内 1 + 18 个不同令牌 = 19
+      expect(attemptLimiter.isBlocked("local")).toBe(false);
+      expect(attemptLimiter.noteFailure("local", tokenKey("guess-final"))).toBe(true); // 第 20 个不同的错令牌: 封禁
+      expect(attemptLimiter.isBlocked("local")).toBe(true);
+      attemptLimiter.reset();
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES - 1; i++) attemptLimiter.noteFailure("local", tokenKey(`other-${i}`)); // 18 个不同的
+      expect(attemptLimiter.noteFailure("local", stale)).toBe(false); // 第 19 个
+      expect(attemptLimiter.noteFailure("local", stale)).toBe(false); // 同一个再记一次: 还是 19 个, 不叠加
+      expect(attemptLimiter.isBlocked("local")).toBe(false);
+      expect(attemptLimiter.noteFailure("local", tokenKey("other-final"))).toBe(true); // 第 20 个不同的: 封禁
+      expect(attemptLimiter.isBlocked("local")).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+    // 指纹: 16 位十六进制, 与令牌本身无关(内存里不存令牌)
+    expect(tokenKey("adm-secret")).toMatch(/^[0-9a-f]{16}$/);
+    expect(tokenKey("adm-secret")).not.toContain("adm");
+    expect(tokenKey("a")).not.toBe(tokenKey("b"));
+  });
+
+  it("knownGood: 10 分钟内成功过的指纹算数, 过期自动作废; 上限 500 丢最久的; attemptLimiter.reset() 一并清空", () => {
+    let now = 1_700_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      expect(knownGood.has("k")).toBe(false);
+      knownGood.note("k");
+      expect(knownGood.has("k")).toBe(true);
+      now += KNOWN_GOOD_MS;
+      expect(knownGood.has("k")).toBe(true); // 恰好 10 分钟仍算
+      now += 1;
+      expect(knownGood.has("k")).toBe(false); // 过期即作废(已从表里删掉)
+      for (let i = 0; i < KNOWN_GOOD_MAX; i++) knownGood.note(`n${i}`);
+      knownGood.note("overflow"); // 第 501 个: 丢最久的 n0
+      expect(knownGood.has("n0")).toBe(false);
+      expect(knownGood.has("n1")).toBe(true);
+      knownGood.note("n1"); // 再次成功 = 挪到末尾: 之后淘汰的是 n2
+      knownGood.note("overflow2"); // 第 502 个
+      expect(knownGood.has("n1")).toBe(true);
+      expect(knownGood.has("n2")).toBe(false);
+      knownGood.note("mine");
+      expect(knownGood.has("mine")).toBe(true);
+      attemptLimiter.reset();
+      expect(knownGood.has("mine")).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("条目上限 1000: 超出丢最久没更新的地址; 刚失败过的地址排在最后、不会被挤掉", () => {
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => 1_700_000_000_000); // 时钟不动: 不触发过期清理
+    try {
+      for (let i = 0; i < ATTEMPT_MAX_ENTRIES; i++) attemptLimiter.noteFailure(`ip-${i}`, `k${i}`); // 正好 1000 个地址
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES - 1; i++) attemptLimiter.noteFailure("ip-0", `k0-${i}`); // ip-0 共 19 个不同错令牌, 每次更新都挪到末尾
+      expect(attemptLimiter.noteFailure("new-comer", "kn")).toBe(false); // 第 1001 个: 丢最久没更新的(ip-1)
+      expect(attemptLimiter.noteFailure("ip-0", "k0-final")).toBe(true); // ip-0 没被挤掉: 这是它的第 20 个
+      expect(attemptLimiter.isBlocked("ip-0")).toBe(true);
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES; i++) attemptLimiter.noteFailure("ip-1", `k1-${i}`);
+      expect(attemptLimiter.isBlocked("ip-1")).toBe(false); // ip-1 被挤掉过: 从零开始, 19 次不够(没被挤掉的话这里已是第 20 次)
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
 
 describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完全一致, 匿名即 admin", () => {
@@ -90,6 +228,17 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
 
   it("whoami: role=admin, enforced=false, 能力全开", async () => {
     expect((await call("GET", "whoami")).body).toEqual({ ok: true, enforced: false, role: "admin", level: 3, capabilities: { names: true, rawVitals: true, admin: true } });
+  });
+
+  it("演示模式没有口令可猜: 不计失败、不限速 —— 连续 25 次出示错令牌照常按管理员处理, 绝不 429", async () => {
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", "1"); // 即使信任 x-forwarded-for(按地址分桶), 演示模式也一条失败都不记
+    const ip = { "x-forwarded-for": "203.0.113.7" };
+    for (let i = 1; i <= ATTEMPT_MAX_FAILURES + 5; i++) {
+      expect((await call("GET", "whoami", undefined, { ...ip, "x-api-key": `wrong-${i}` })).body.role, `第 ${i} 次`).toBe("admin");
+    }
+    expect((await call("GET", "state", undefined, { ...ip, "x-api-key": "wrong-again" }))).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await call("POST", "sim/band", { mode: "normal", device_id: "A01" }, { ...ip, "x-api-key": "wrong-again" })).body.ok).toBe(true);
+    expect(attemptLimiter.isBlocked("203.0.113.7")).toBe(false); // 一次失败都没记
   });
 
   it("PUT /api/identity/A01: 落库即密文(与明文不同), 接口显示新称呼, 事件只带编号", async () => {
@@ -352,6 +501,120 @@ describe.skipIf(!TEST_URL)("强制模式(配置了 family / caregiver / admin �
     expect((await call("GET", "state", undefined, key("Bearer fam-secret"))).status).toBe(401); // 令牌串本身不含 Bearer
   });
 
+  it("登录失败限速(反向代理后, HOME_CARE_TRUST_PROXY=1): 同一个错令牌重复 30 次只算 1 次(过期令牌的页面反复轮询) → 始终 401、不 429、不记封禁日志; 同一地址的正确令牌照常", async () => {
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", "1"); // 按 x-forwarded-for 的第一个地址分桶(反向代理会覆盖该头时才这么部署)
+    const ip = { "x-forwarded-for": "203.0.113.7, 10.0.0.1" };
+    const warn = quietWarn();
+    try {
+      for (let i = 1; i <= ATTEMPT_MAX_FAILURES + 10; i++) expect((await call("GET", "state", undefined, { ...ip, "x-api-key": "expired-token" })).status, `第 ${i} 次`).toBe(401);
+      expect(attemptLimiter.isBlocked("203.0.113.7")).toBe(false);
+      expect((await call("GET", "whoami", undefined, { ...ip, "x-api-key": "expired-token" })).body.role).toBe("anonymous");
+      expect((await call("GET", "state", undefined, { ...ip, ...key("fam-secret") })).status).toBe(200); // 家属页面的正确令牌不受连累
+      expect((await call("GET", "whoami", undefined, { ...ip, ...key("adm-secret") })).body.role).toBe("admin");
+      expect(warn.mock.calls.map((c) => c.map(String).join(" ")).filter((l) => l.includes("too_many_attempts"))).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("登录失败限速(反向代理后): 封禁前 10 分钟内成功过的令牌在封禁期照常(已登录的页面 / 机器人桥不被连累); 封禁开始后才出示的正确令牌仍 429(不给穷举者答复)", async () => {
+    const ip = { "x-forwarded-for": "203.0.113.7" };
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", "1");
+    const warn = quietWarn();
+    try {
+      expect((await call("GET", "state", undefined, { ...ip, ...A })).status).toBe(200); // 管理员令牌: 成功过 → knownGood
+      for (let i = 1; i <= ATTEMPT_MAX_FAILURES; i++) await call("GET", "state", undefined, { ...ip, "x-api-key": `wrong-${i}` }); // 20 个不同错令牌 → 封禁
+      expect(attemptLimiter.isBlocked("203.0.113.7")).toBe(true);
+      expect((await call("GET", "state", undefined, { ...ip, ...A })).status).toBe(200); // 成功过的令牌照常
+      expect(await call("GET", "state", undefined, { ...ip, ...F })).toEqual({ status: 429, body: { ok: false, code: "too_many_attempts", message: ATTEMPT_MESSAGE } }); // 家属令牌从没成功过: 429
+      expect((await call("GET", "whoami", undefined, { ...ip, "x-api-key": "wrong-21" })).status).toBe(429); // 错令牌照样 429
+      expect((await call("GET", "whoami", undefined, { ...ip, ...A })).body.role).toBe("admin");
+      attemptLimiter.reset(); // 封禁解除(knownGood 也清空): 家属令牌恢复
+      expect((await call("GET", "state", undefined, { ...ip, ...F })).status).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("登录失败限速(反向代理后, HOME_CARE_TRUST_PROXY=1): 同一地址 60 s 内 20 次出示令牌未命中 → 之后 60 s 凡带令牌的请求一律 429(正确令牌也不例外); 不带令牌不受影响; reset() 后恢复", async () => {
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", "1"); // 按 x-forwarded-for 的第一个地址分桶
+    const ip = { "x-forwarded-for": "203.0.113.7, 10.0.0.1" };
+    const wrong = (n: number) => ({ ...ip, "x-api-key": `wrong-${n}` });
+    const warn = quietWarn(); // 封禁开始时的一条日志: 预期会有的提示, 统计后断言
+    try {
+      for (let i = 1; i < ATTEMPT_MAX_FAILURES; i++) expect((await call("GET", "whoami", undefined, wrong(i))).body.role, `第 ${i} 次`).toBe("anonymous"); // 前 19 次: 公开接口照常 200
+      // 第 20 次仍按正常处理(受保护接口照常 401); 这次失败凑满阈值 → 开始封禁
+      expect((await call("GET", "state", undefined, wrong(ATTEMPT_MAX_FAILURES))).status).toBe(401);
+      const blocked = { status: 429, body: { ok: false, code: "too_many_attempts", message: ATTEMPT_MESSAGE } };
+      expect(await call("GET", "whoami", undefined, wrong(ATTEMPT_MAX_FAILURES + 1)), "第 21 次").toEqual(blocked);
+      // 封禁期内: 公开 / 受保护 / 写接口, 错令牌 / 正确令牌, 一律 429(封禁检查先于比对令牌)
+      for (const [m, p, b, h, label] of [
+        ["GET", "state", undefined, key("wrong-22"), "受保护接口 + 错令牌(不再 401)"],
+        ["GET", "whoami", undefined, A, "公开接口 + 正确的管理员令牌"],
+        ["GET", "state", undefined, A, "受保护接口 + 正确的管理员令牌"],
+        ["GET", "privacy", undefined, F, "公开接口 + 正确的家属令牌"],
+        ["POST", "reset", {}, A, "写接口 + 正确的管理员令牌"],
+      ] as const) expect(await call(m, p, b, { ...ip, ...h }), label).toEqual(blocked);
+      expect(await call("GET", "state", undefined, { ...ip, authorization: "Bearer fam-secret" })).toEqual(blocked); // Authorization 头同样受限
+      // SSE 的 ?token= 同样受限: 正确令牌也 429, 不建立流
+      expect((await dispatch(new Request("http://x/api/events/stream?token=adm-secret", { method: "GET", headers: ip }), ["events", "stream"])).status).toBe(429);
+      // 不带令牌的请求不受影响: 公开接口照常 200(whoami 报 anonymous), 受保护接口照常 401
+      expect(await call("GET", "whoami", undefined, ip)).toMatchObject({ status: 200, body: { ok: true, role: "anonymous" } });
+      expect((await call("GET", "privacy", undefined, ip)).status).toBe(200);
+      expect((await call("GET", "state", undefined, ip)).status).toBe(401);
+      expect(await call("POST", "reset", {}, ip)).toMatchObject({ status: 401, body: { code: "unauthorized" } });
+      // 别的地址(没有 x-forwarded-for → local)照常
+      expect((await call("GET", "whoami", undefined, A)).body.role).toBe("admin");
+      expect((await call("GET", "state", undefined, A)).status).toBe(200);
+      // 日志: 封禁开始时记一条, 只有地址, 没有任何令牌(错的、对的都没有)
+      const lines = warn.mock.calls.map((c) => c.map(String).join(" ")).filter((l) => l.includes("too_many_attempts"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("203.0.113.7");
+      expect(warn.mock.calls.map((c) => c.map(String).join(" ")).join()).not.toMatch(/wrong-\d+|fam-secret|cg-secret|adm-secret/);
+      // reset() 后恢复: 正确令牌照常, 错令牌回到 401
+      attemptLimiter.reset();
+      expect((await call("GET", "whoami", undefined, { ...ip, ...A })).body.role).toBe("admin");
+      expect((await call("GET", "state", undefined, wrong(23))).status).toBe(401);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("直连(没设 HOME_CARE_TRUST_PROXY, 默认): 换 x-forwarded-for 绕不过限速 —— 25 个不同错令牌各带一个伪造地址, 第 21 个起一律 429, 伪造的地址根本没进表(审查 R3)", async () => {
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", ""); // 缺省部署: 不信任该头(直连时它完全由客户端决定)
+    const forged = (n: number) => ({ "x-forwarded-for": `198.51.100.${n}, 10.0.0.1`, "x-api-key": `wrong-${n}` });
+    const warn = quietWarn();
+    try {
+      for (let n = 1; n < ATTEMPT_MAX_FAILURES; n++) expect((await call("GET", "whoami", undefined, forged(n))).body.role, `第 ${n} 个`).toBe("anonymous"); // 前 19 个
+      expect((await call("GET", "state", undefined, forged(ATTEMPT_MAX_FAILURES))).status).toBe(401); // 第 20 个: 凑满 → 开始封禁(全部落在同一个 local 桶)
+      const blocked = { status: 429, body: { ok: false, code: "too_many_attempts", message: ATTEMPT_MESSAGE } };
+      for (let n = ATTEMPT_MAX_FAILURES + 1; n <= 25; n++) expect(await call("GET", "whoami", undefined, forged(n)), `第 ${n} 个: 换了地址也没用`).toEqual(blocked);
+      expect((await call("GET", "state", undefined, { "x-forwarded-for": "198.51.100.99", ...A })).status).toBe(429); // 正确令牌同在 local 桶: 一并等一分钟(封禁检查先于比对)
+      for (let n = 1; n <= 99; n++) expect(attemptLimiter.isBlocked(`198.51.100.${n}`), `198.51.100.${n}`).toBe(false); // 伪造的地址没进表
+      expect(attemptLimiter.isBlocked("local")).toBe(true);
+      // 日志里只有真实采用的地址 local: 没有伪造的地址、没有令牌
+      const lines = warn.mock.calls.map((c) => c.map(String).join(" ")).filter((l) => l.includes("too_many_attempts"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('address="local"');
+      expect(lines.join()).not.toMatch(/198\.51\.100|10\.0\.0|wrong-\d+|adm-secret/);
+      attemptLimiter.reset();
+      expect((await call("GET", "whoami", undefined, forged(26))).body.role).toBe("anonymous"); // 解封后照常比对(公开接口 200 + anonymous)
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("反向代理后(设了 HOME_CARE_TRUST_PROXY=1): 按 x-forwarded-for 的第一个地址分桶, 别的地址不受连累", async () => {
+    vi.stubEnv("HOME_CARE_TRUST_PROXY", "1"); // 部署在会覆盖该头的反向代理后面
+    const ip = { "x-forwarded-for": "203.0.113.7, 10.0.0.1" };
+    for (let n = 1; n <= ATTEMPT_MAX_FAILURES; n++) await call("GET", "whoami", undefined, { ...ip, "x-api-key": `wrong-${n}` });
+    expect(attemptLimiter.isBlocked("203.0.113.7")).toBe(true);
+    expect((await call("GET", "state", undefined, { ...ip, ...A })).status).toBe(429); // 该地址封禁中: 正确令牌也等
+    expect((await call("GET", "state", undefined, A)).status).toBe(200); // 没有该头 → local: 不受连累
+    expect((await call("GET", "state", undefined, { "x-forwarded-for": "203.0.113.8, 10.0.0.1", ...A })).status).toBe(200); // 另一个地址不受连累
+    expect((await call("GET", "state", undefined, { "x-forwarded-for": "10.0.0.1", ...A })).status).toBe(200); // 只看第一个地址: 排在后面的不算
+  });
+
   it("家属令牌: 总览(带称呼)/ 通知 / 告警 / 摘要 / LLM 状态 / SSE 以外的家属接口 200; 原始读数 / 事件流 / 导出 / 仿真 / reset / 身份映射 / LLM 切换 403", async () => {
     const s = await call("GET", "state?show_names=1", undefined, F);
     expect(s.status).toBe(200);
@@ -400,6 +663,100 @@ describe.skipIf(!TEST_URL)("强制模式(配置了 family / caregiver / admin �
       expect((await call(m, p, b, C)).status, `${m} ${p}`).toBe(403);
     }
     expect((await call("GET", "whoami", undefined, C)).body).toMatchObject({ role: "caregiver", level: 2, capabilities: { names: true, rawVitals: true, admin: false } });
+  });
+
+  it("GET /api/events?latest=N: 最近 N 条按 id 升序返回(limit 取的是最早的 N 条); 两者同给以 latest 为准; 与 after 同给 400; 上限与 limit 相同; next = 最新一条的 id", async () => {
+    expect((await call("POST", "reset", { clock: "manual" }, A)).body.ok).toBe(true); // 手动时钟: 引擎不随时间推进, 事件表只随下面的调用变化
+    const texts = ["唱首歌", "讲个笑话", "背首诗"]; // 规则认不出: 只记 voice_in(第一次还有一条播报), 不产生任务
+    for (const text of texts) await call("POST", "voice", { text }, A);
+    const all = (await call("GET", "events?limit=1000", undefined, C)).body; // 本轮全部事件(id 升序)
+    const ids: number[] = all.items.map((e: Json) => e.id);
+    expect(ids).toEqual([...ids].sort((x, y) => x - y));
+    const voiceIn = all.items.filter((e: Json) => e.type === "voice_in");
+    expect(voiceIn.map((e: Json) => e.payload.text)).toEqual(texts); // 注入的 3 条语音事件都在
+    // latest=2 = 第 2、3 条语音事件(升序); limit=2 = 最早的 2 条
+    const latest = await call("GET", "events?type=voice_in&latest=2", undefined, C);
+    expect(latest.status).toBe(200);
+    expect(latest.body.items).toEqual(voiceIn.slice(1));
+    expect((await call("GET", "events?type=voice_in&limit=2", undefined, C)).body.items).toEqual(voiceIn.slice(0, 2));
+    // next 游标与 limit 模式是同一个算法: 本次返回的最后一条的 id(一条都没返回时 = after, 这里 after 缺省为 0)。
+    // latest 模式下它就是本轮最新一条的 id, 增量方可以直接当作下一次的 ?after=, 只拿到比它更新的事件
+    expect(latest.body).toEqual({ ok: true, items: voiceIn.slice(1), next: voiceIn.at(-1).id });
+    expect((await call("GET", `events?after=${latest.body.next}&type=voice_in`, undefined, C)).body).toEqual({ ok: true, items: [], next: latest.body.next }); // 之后没有新事件: next 原样回传
+    // 不带 type: 最近 2 条 = 全部事件的最后 2 条
+    const tail = await call("GET", "events?latest=2", undefined, C);
+    expect(tail.body).toEqual({ ok: true, items: all.items.slice(-2), next: ids.at(-1) });
+    // limit 与 latest 同给: 以 latest 为准
+    expect((await call("GET", "events?type=voice_in&limit=1&latest=2", undefined, C)).body.items).toEqual(voiceIn.slice(1));
+    expect((await call("GET", "events?latest=1", undefined, C)).body.items).toEqual([all.items.at(-1)]);
+    // after 与 latest 不共用
+    const both = await call("GET", "events?after=1&latest=2", undefined, C);
+    expect(both).toMatchObject({ status: 400, body: { ok: false, code: "invalid" } });
+    expect(both.body.message).toContain("latest");
+    // 上限与 limit 相同(1000): 直接往本轮塞 1005 条
+    const run = (await call("GET", "state", undefined, C)).body.run;
+    await pg.query("insert into events (run, ts, type, payload) select $1, now(), 'test_row', '{}'::jsonb from generate_series(1, 1005)", [run]);
+    const maxId = Number((await pg.query("select max(id)::int as m from events")).rows[0].m);
+    const capped = (await call("GET", "events?latest=5000", undefined, C)).body;
+    const cappedIds: number[] = capped.items.map((e: Json) => e.id);
+    expect(capped.items).toHaveLength(1000);
+    expect(capped.items.every((e: Json) => e.type === "test_row")).toBe(true); // 最近的 1000 条
+    expect(cappedIds).toEqual(Array.from({ length: 1000 }, (_, i) => maxId - 999 + i)); // 升序, 最后一条 = 最大 id
+    expect(capped.next).toBe(maxId);
+    const earliest = (await call("GET", "events?limit=5000", undefined, C)).body;
+    expect(earliest.items).toHaveLength(1000);
+    expect(earliest.items[0]).toMatchObject({ type: "reset", id: ids[0] }); // limit 取最早的 1000 条
+    for (const q of ["latest=", "latest=abc", "latest=0", "limit=", "limit=abc"]) expect((await call("GET", `events?${q}`, undefined, C)).body.items, q).toHaveLength(200); // 缺省 / 非法值回落到默认的 200 条
+    // 非整数: 先取整再交给 SQL(以前 2.7 原样进了 LIMIT → 500 server_error; 审查 R3)
+    for (const q of ["latest=2.7", "latest=1.5", "limit=2.7", "latest=1e2"]) expect(await call("GET", `events?${q}`, undefined, C), q).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await call("GET", "events?latest=2.7", undefined, C)).body.items).toHaveLength(2);
+    expect((await call("GET", "events?latest=0.5", undefined, C)).body.items).toHaveLength(1); // 取整为 0 → 夹到 1
+    expect((await call("GET", "events?latest=1e2", undefined, C)).body.items).toHaveLength(100); // 100 的科学计数法写法照常
+    expect(await call("GET", "vitals?limit=2.7", undefined, C)).toMatchObject({ status: 200, body: { ok: true } }); // vitals 的 limit 同一个钳制
+    for (const q of ["latest=5000", "limit=5000"]) expect((await call("GET", `events?${q}`, undefined, F)).status).toBe(403); // 仍然要护理及以上角色
+    // 一条事件都没有: items 空, next = after(0)
+    await pg.query("delete from events");
+    expect((await call("GET", "events?latest=5", undefined, C)).body).toEqual({ ok: true, items: [], next: 0 });
+    expect((await call("POST", "reset", {}, A)).body.ok).toBe(true); // 收尾: 回到实时时钟的干净状态
+  });
+
+  it("GET /api/events?after= 为小数 / 负小数 / 无穷 / NaN: 先取整、非有限回落 0, 一律 200(以前 2.7 / -1.5 / 1e400 原样进了 bigint 比较而 500; 审查 R4); events/stream 同一个游标(以前小数 after 的查询报错被 catch 吞掉, 流连着却永远不推)", async () => {
+    expect((await call("POST", "reset", { clock: "manual" }, A)).body.ok).toBe(true); // 手动时钟: 事件表只随下面的调用变化
+    await call("POST", "voice", { text: "帮我拿遥控器" }, A); // 规则认得出: 产生 say / task 等事件(SSE 关心的类型)
+    const all = (await call("GET", "events?limit=1000", undefined, C)).body.items as Json[];
+    const ids: number[] = all.map((e) => e.id);
+    const first = ids[0];
+    expect(all.length).toBeLessThan(200); // 事件总数 < 200: 下面不带 after(回落 0)的查询返回"全部"成立
+    // 小数取整: after=<first>.7 → first → first 之后的事件; after=<first-0.5> → first-1 → 全部
+    expect((await call("GET", `events?after=${first}.7`, undefined, C)).body, `${first}.7`).toEqual({ ok: true, items: all.slice(1), next: ids.at(-1) });
+    expect((await call("GET", `events?after=${first - 0.5}`, undefined, C)).body, `${first - 0.5}`).toEqual({ ok: true, items: all, next: ids.at(-1) });
+    expect((await call("GET", `events?after=-1.5`, undefined, C)).body).toEqual({ ok: true, items: all, next: ids.at(-1) }); // -1.5 → -1 → 从头
+    // 无穷 / NaN: 不再 500, 回落 0(与 after=abc 一致)
+    for (const q of ["after=1e400", "after=Infinity", "after=-Infinity", "after=NaN", "after=abc"]) {
+      expect(await call("GET", `events?${q}`, undefined, C), q).toEqual({ status: 200, body: { ok: true, items: all, next: ids.at(-1) } });
+    }
+    // events/stream: 用假定时器推进它的 800 ms 轮询, 读真实推下来的块。游标 first+0.7 → 只推 first 之后、类型属于 SSE 的那几条
+    const sseIds = all.filter((e) => ["alert", "emergency_call", "notification", "say", "task"].includes(e.type) && e.id > first).map((e) => e.id);
+    expect(sseIds.length).toBeGreaterThan(0);
+    vi.useFakeTimers();
+    try {
+      const res = await dispatch(new Request(`http://x/api/events/stream?after=${first}.7`, { method: "GET", headers: key("cg-secret") }), ["events", "stream"]);
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      expect(decoder.decode((await reader.read()).value)).toBe(": connected\n\n");
+      await vi.advanceTimersByTimeAsync(1000); // 第一次轮询(查询是真去数据库的, 走真实时间)
+      // 读真实推下来的块; 游标没取整时查询报错被 catch 吞掉、什么都不推, 读会永远等 —— 用不受假定时器影响的 AbortSignal.timeout 兜底, 10 s 内没读到就失败
+      const within = <T,>(p: Promise<T>): Promise<T> => Promise.race([p, new Promise<never>((_, reject) => { AbortSignal.timeout(10_000).onabort = () => reject(new Error("SSE 10 s 内没有推下事件(游标被吞掉时会这样)")); })]);
+      let text = "";
+      for (let i = 0; i <= sseIds.length && !sseIds.every((id) => text.includes(`id: ${id}\nevent:`)); i++) text += decoder.decode((await within(reader.read())).value);
+      for (const id of sseIds) expect(text, `id ${id}`).toContain(`id: ${id}\nevent: `);
+      expect(text).not.toContain(`id: ${first}\n`); // 游标之前的(第一条)不推
+      await reader.cancel(); // 触发 cancel() 清掉轮询定时器
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await call("POST", "reset", {}, A)).body.ok).toBe(true); // 收尾: 回到实时时钟的干净状态
   });
 
   it("管理员令牌: 仿真 / reset / 身份映射(含联系方式) / LLM 切换 / 参数 / 执行器 200", async () => {

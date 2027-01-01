@@ -4,7 +4,7 @@
 // 登录后的跳转目标 next 取自地址栏(不用 useSearchParams: 静态渲染要求 Suspense), 只收站内路径, 其余回 /console。
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, isDenied, setToken } from "@/app/lib/api";
+import { api, getToken, isDenied, setToken } from "@/app/lib/api";
 import { Nav } from "@/app/lib/Nav";
 import { useLive } from "@/app/lib/useLive";
 
@@ -35,19 +35,25 @@ export default function LoginPage() {
   const [next, setNext] = useState(HOME);
   const [input, setInput] = useState("");
   const [demo, setDemo] = useState(false); // 提交时后端答复"演示模式": 改显示提示 + 直接进入
+  const [stored, setStored] = useState(false); // 浏览器里是否存着令牌(localStorage 只能在客户端读)
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // 事件回调里用: disabled 渲染出来之前的那一拍也挡住重复提交
   const [notice, setNotice] = useState<string | null>(null);
 
   // next 只能在客户端从地址栏取; 延后一个宏任务, 不在 effect 里同步 setState
   useEffect(() => {
-    const t = setTimeout(() => setNext(safeNext(new URLSearchParams(window.location.search).get("next"))), 0);
+    const t = setTimeout(() => {
+      setNext(safeNext(new URLSearchParams(window.location.search).get("next")));
+      setStored(!!getToken());
+    }, 0);
     return () => clearTimeout(t);
   }, []);
 
   // 当前登录身份(whoami 到达后才有); 演示模式 = 提交时后端答复 或 当前 whoami 已说明未配置令牌
   const current = who?.ok ? { ...who, role: who.role ?? "anonymous" } : null;
   const demoMode = demo || current?.enforced === false;
+  // 演示模式对谁都是 admin: 没存令牌的匿名访客点"退出"没有意义, 不显示
+  const canLogout = !demoMode || stored;
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -101,7 +107,7 @@ export default function LoginPage() {
           </form>
         )}
 
-        {current && <StatusCard who={current} onLogout={logout} />}
+        {current && <StatusCard who={current} onLogout={logout} canLogout={canLogout} />}
         {error && <p className="text-2xl text-amber-700">获取登录状态失败：{error.message ?? "没有收到有效回复"}</p>}
 
         <p className="text-2xl text-slate-600">口令由部署者在 .env 里配置（HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN），本页不注册、不找回。</p>
@@ -110,8 +116,8 @@ export default function LoginPage() {
   );
 }
 
-/** 已登录(或演示模式)时再访问 /login: 当前角色、权限列表、退出登录 */
-function StatusCard({ who, onLogout }: { who: Whoami; onLogout: () => void }) {
+/** 已登录(或演示模式)时再访问 /login: 当前角色、权限列表、退出登录(canLogout=false 时不显示"退出": 演示模式且浏览器里没存令牌) */
+function StatusCard({ who, onLogout, canLogout }: { who: Whoami; onLogout: () => void; canLogout: boolean }) {
   const role = who.role ?? "anonymous";
   const caps = who.capabilities ?? {};
   return (
@@ -126,7 +132,7 @@ function StatusCard({ who, onLogout }: { who: Whoami; onLogout: () => void }) {
           <li key={key} className={caps[key] ? "text-green-700" : "text-slate-500"}>{caps[key] ? "可以" : "不可以"}{label}</li>
         ))}
       </ul>
-      {role !== "anonymous" && <button type="button" className={`${SECONDARY} mt-8`} onClick={onLogout}>退出登录</button>}
+      {canLogout && role !== "anonymous" && <button type="button" className={`${SECONDARY} mt-8`} onClick={onLogout}>退出登录</button>}
     </section>
   );
 }

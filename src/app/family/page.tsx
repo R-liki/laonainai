@@ -1,9 +1,10 @@
 "use client";
 // 家属端 / 护理端页面(M6 P0 部分): 紧急联系横幅、tel:120 一键拨打、停止呼叫 / 已处理、老人手环读数、机器人屏幕镜像。
 // 数据: /api/state 每 1 s 轮询 + /api/events/stream (SSE) 事件到达立即刷新 → 告警到弹窗 ≤ 1 s。
-// 口令: 局域网访问时在输入框填访问令牌(HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN, 见 docs/privacy.md), 存在浏览器 localStorage;
+// 口令: 局域网访问时在输入框填访问令牌(HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN, 见 docs/privacy.md), 回车 / 失焦时存进浏览器 localStorage 并重建 SSE;
 // 强制模式下未登录(401 / 403)时显示"请先登录", 不让页面看起来像"没有通知"。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openEventStream } from "../lib/useLive";
 
 type Json = Record<string, any>;
 const API = "/api";
@@ -25,7 +26,7 @@ const TRIGGER_TEXT: Record<string, string> = { accepted: "老人同意", silent:
 const CALL_STATUS: Record<string, string> = { triggered: "拨打中", cancelled: "已停止", handled: "已处理" };
 
 export default function FamilyPage() {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null); // 已提交的令牌(回车 / 失焦才提交); null = 本页还没提交过, 沿用 localStorage 里的
   const [state, setState] = useState<Json | null>(null);
   const [calls, setCalls] = useState<Json[]>([]);
   const [notes, setNotes] = useState<Json[]>([]);
@@ -34,6 +35,8 @@ export default function FamilyPage() {
   const [msgTimer, setMsgTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [showConsole, setShowConsole] = useState(false);
   const [denied, setDenied] = useState(false); // 强制模式下未登录或角色不足
+  const [locked, setLocked] = useState(false); // 服务端登录失败限速中(同一地址 60 s 内 20 次口令错 → 带口令的请求一律 429)
+  const focusValue = useRef(""); // 口令输入框获得焦点时的值: 失焦时只有改过才提交
   const lock = useRef(false); // 事件回调里用: disabled 渲染出来之前的那一拍也挡住连点
 
   const refresh = useCallback(async () => {
@@ -43,23 +46,40 @@ export default function FamilyPage() {
     if (c.ok) setCalls(c.items);
     if (n.ok) setNotes(n.items);
     setDenied([s, c, n].every((r) => !r.ok && (r.code === "unauthorized" || r.code === "forbidden")));
+    // 限速中的 429 既不是 401 也不是 403: 不单独记一笔的话横幅会消失、数据停在旧的那一刻, 页面看起来就像"没有通知"
+    setLocked([s, c, n].some((r) => r.code === "too_many_attempts"));
   }, []);
 
-  // 1 s 轮询(兜底) + SSE(即时)
+  // 令牌只在回车 / 失焦(且改过)时提交: 边敲边存的话, 半截令牌会随每秒轮询发出去, 强制模式下几秒就凑满服务端的失败限速(60 s 内 20 次)
+  const commitToken = (value: string) => {
+    const t = value.trim();
+    localStorage.setItem("home_care_token", t);
+    setToken(t || null); // SSE 据此重建
+    void refresh();
+  };
+
+  // 1 s 轮询(兜底)
   useEffect(() => {
     const first = setTimeout(() => void refresh(), 0);
     const timer = setInterval(() => void refresh(), 1000);
-    let es: EventSource | null = null;
-    try {
-      // 配置了访问令牌时 SSE 带不了请求头, 用查询参数带上(服务端只对 events/stream 认它)
-      es = new EventSource(`${API}/events/stream${localStorage.getItem("home_care_token") ? `?token=${encodeURIComponent(localStorage.getItem("home_care_token")!)}` : ""}`);
-      es.onopen = () => setConnected(true);
-      es.onerror = () => setConnected(false);
-      es.onmessage = () => void refresh();
-      for (const t of ["alert", "emergency_call", "notification"]) es.addEventListener(t, () => void refresh());
-    } catch { /* 浏览器不支持 SSE 时只靠轮询 */ }
-    return () => { clearTimeout(first); clearInterval(timer); es?.close(); };
+    return () => { clearTimeout(first); clearInterval(timer); };
   }, [refresh]);
+
+  // SSE(即时): 令牌提交后关掉旧的重建。配置了访问令牌时 SSE 带不了请求头, 用查询参数带上(服务端只对 events/stream 认它)。
+  // 被非 200 拒绝(令牌错 401 / 限速 429 / 服务没起)后浏览器不会自己重连: 与 useLive 共用 openEventStream, 30 s 后再试一次(重试时重新取令牌); 轮询兜底不受影响
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const disconnect = openEventStream({
+      create: () => {
+        const t = token ?? localStorage.getItem("home_care_token");
+        return new EventSource(`${API}/events/stream${t ? `?token=${encodeURIComponent(t)}` : ""}`);
+      },
+      types: ["alert", "emergency_call", "notification"],
+      onMessage: () => void refresh(),
+      onUp: setConnected,
+    });
+    return () => { disconnect(); setConnected(false); };
+  }, [token, refresh]);
 
   const elders: Json[] = state?.elders ?? [];
   const alerts: Json[] = state?.alerts ?? [];
@@ -88,14 +108,20 @@ export default function FamilyPage() {
         </div>
         <div className="flex items-center gap-3 text-sm">
           <span className={`rounded-full px-3 py-1 ${connected ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>{connected ? "实时推送已连接" : "实时推送未连接（轮询中）"}</span>
-          <input className="w-48 rounded border border-slate-300 px-2 py-1" placeholder="访问令牌（可选）" defaultValue={token ?? ""}
-            onChange={(e) => { setToken(e.target.value); localStorage.setItem("home_care_token", e.target.value); }} />
+          <input className="w-48 rounded border border-slate-300 px-2 py-1" placeholder="访问令牌（可选，回车应用）" defaultValue={token ?? ""}
+            onFocus={(e) => { focusValue.current = e.target.value; }} onKeyDown={(e) => { if (e.key === "Enter") commitToken(e.currentTarget.value); }} onBlur={(e) => { if (e.target.value !== focusValue.current) commitToken(e.target.value); }} />
         </div>
       </header>
 
       {message && <div className="mt-4 rounded-lg bg-slate-100 px-4 py-2 text-sm">{message}</div>}
 
-      {denied && (
+      {/* 限速中的横幅优先: 它的请求是 429(不是 401 / 403), 提示里写明怎么办 */}
+      {locked ? (
+        <div role="alert" className="mt-4 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-lg">
+          口令尝试次数过多：一分钟内服务端拒绝所有带口令的请求（口令正确也会被拒），请一分钟后再试。
+          若浏览器里存着错误的口令，请先把它清空（上面的口令输入框，回车应用）。
+        </div>
+      ) : denied && (
         <div role="alert" className="mt-4 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-lg">
           请先登录：配置了访问口令后，家属端要用家属或更高角色的口令才能查看。
           <a href="/login?next=/family" className="ml-4 rounded-lg bg-blue-700 px-4 py-2 font-bold text-white hover:bg-blue-800">去登录</a>

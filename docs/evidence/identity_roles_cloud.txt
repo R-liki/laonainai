@@ -2,8 +2,8 @@
  RUN  v5.1.2 /home/z/projects/draft-9449f967-e497-4c20-9a99-3f88f5700819/laonainai
 
 
- Test Files  2 passed (2)
-      Tests  41 passed (41)
-   Start at  23:25:15
-   Duration  2.07s (tests 93%, transform 4%, import 3%)
+ Test Files  3 passed (3)
+      Tests  61 passed (61)
+   Start at  01:40:36
+   Duration  2.30s (tests 96%, import 3%, transform 1%, worker 1%)
 
