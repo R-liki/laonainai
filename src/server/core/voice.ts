@@ -1,9 +1,12 @@
 // 固定指令关键词匹配(模拟 ASR)。顺序很重要: 必须先判否定, 否则"不是"会命中"是"。
 import { ITEMS } from "./layout";
 
-export type Intent =
-  | "call_help" | "unwell" | "need_help" | "decline_help" | "med_refuse" | "med_not_yet" | "estop" | "cancel" | "taken" | "fetch" | "fetch_unsupported"
-  | "repeat" | "med_ack" | "health_ok" | "no" | "yes" | "start_patrol" | "go_home" | "unknown";
+// 全部意图(运行期列表; LLM 结构化输出的取值范围由它生成, 新增意图只改这里)
+export const INTENTS = [
+  "call_help", "unwell", "need_help", "decline_help", "med_refuse", "med_not_yet", "estop", "cancel", "taken", "fetch", "fetch_unsupported",
+  "repeat", "med_ack", "health_ok", "no", "yes", "start_patrol", "go_home", "unknown",
+] as const;
+export type Intent = (typeof INTENTS)[number];
 
 export interface Parsed { intent: Intent; itemId?: string; text: string }
 
@@ -35,7 +38,8 @@ export function parseIntent(input: string): Parsed {
   if (rest !== text) return out("health_ok");
   if (has(/不吃|不想吃|不用吃|拒绝吃/)) return out("med_refuse");
   if (has(/没吃|还没|等一下|等一会|等会|待会/)) return out("med_not_yet");
-  if (has(/停下|停一下|^停$|别动|取消|算了|别拿|不要拿|不用拿|不拿了|不要了/)) return out("cancel");
+  // "别去拿 / 先别拿 / 别帮我拿" 这类否定要早于下面的"拿"判断, 否则"先别去拿水杯了"会变成取物
+  if (has(/停下|停一下|^停$|别动|取消|算了|别(去|帮(我|您)|替我)?拿|不要(去)?拿|不用(去)?拿|不拿了|不要了/)) return out("cancel");
   if (has(/^(对|是|好)?的?拿吧$|就是它|就是这个/)) return out("yes");
   if (has(/拿到了|拿到啦|拿走了|收到了/)) return out("taken");
   if (has(/拿|取|递|送/)) {

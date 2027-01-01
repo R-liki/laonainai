@@ -4,12 +4,16 @@ import { resolveEmergencyCall } from "./emergency";
 import type { Engine } from "./engine";
 import { ackAlert, closeAlert, escalate, processSample, raiseHelp, respondHelp, sendAlertNotice } from "./health";
 import { graspable } from "./kinematics";
-import { detectedItem, waypoint } from "./layout";
+import { detectedItem, item, waypoint } from "./layout";
+import { CANNED, type ChatOutcome } from "./llm/chat";
+import { evaluateStrategy, presetStrategy } from "./llm/grasp_planner";
+import { checkSpeakable } from "./llm/speech_safety";
+import { isCriticalIntent, type VoicePlan } from "./llm/types";
 import { ackMed, createMedTask } from "./tasks/medication";
 import { confirmFetch, createFetchTask, itemTaken } from "./tasks/fetch";
 import { createPatrolTask } from "./tasks/patrol";
-import { STATE_VERSION, type ActionResult, type Alert, type BandMode, type CommandResult, type EngineState, type Monitor, type PersonState, type Rules } from "./types";
-import { isEcho, parseIntent } from "./voice";
+import { STATE_VERSION, type ActionResult, type Alert, type BandMode, type CommandResult, type EngineState, type GraspStrategy, type Monitor, type PersonState, type Rules } from "./types";
+import { INTENTS, isEcho, parseIntent, type Parsed } from "./voice";
 
 export const MANUAL_EPOCH = Date.parse("2027-01-05T09:00:00+08:00");
 
@@ -29,13 +33,46 @@ export function initialState(run: number, mode: "realtime" | "manual", wall: num
   };
 }
 
+/** 语音入口(规则解析)。 */
 export function handleVoice(e: Engine, input: string): CommandResult {
-  if (isEcho(input, e.s.recentSays, e.now)) {
-    e.event("voice_echo_ignored", { text: input });
-    return { ok: false, code: "echo", message: "与机器人刚播报的内容一致, 按回声忽略" };
+  return handleVoicePlan(e, input, null);
+}
+
+/**
+ * 引擎侧再核一遍 LLM 提议(防御性): 意图在清单内、"一致"标记必须真的一致、关键改判必须带 allowCritical、取物必须是可拿物品。
+ * 任何一条不满足就退回规则解析。LLM 的任何故障都不会让这里拿到非法意图。
+ */
+function resolvePlan(e: Engine, rule: Parsed, plan: VoicePlan | null): Parsed & { source: VoicePlan["source"]; reason?: string } {
+  if (plan) {
+    const it = plan.intent === "fetch" ? item(plan.itemId ?? "") : undefined;
+    const valid =
+      INTENTS.includes(plan.intent) && (plan.source !== "llm" || plan.intent === rule.intent) &&
+      !(plan.source === "llm_override" && isCriticalIntent(plan.intent) && plan.allowCritical !== true) &&
+      (plan.intent !== "fetch" || !!it?.enabled);
+    if (valid) return { intent: plan.intent, itemId: it?.id ?? plan.itemId, text: rule.text, source: plan.source, reason: plan.reason };
+    e.event("llm_plan_rejected", { plan: plan.intent, source: plan.source });
   }
-  const p = parseIntent(input);
-  e.event("voice_in", { text: p.text, intent: p.intent });
+  return { ...rule, source: "rule" };
+}
+
+/** 回声检查(与语音入口同一规则): 是机器人自己刚说的话就返回拒绝结果, 否则返回 null。聊天入口也用它。 */
+export function voiceEchoResult(e: Engine, input: string): CommandResult | null {
+  if (!isEcho(input, e.s.recentSays, e.now)) return null;
+  e.event("voice_echo_ignored", { text: input });
+  return { ok: false, code: "echo", message: "与机器人刚播报的内容一致, 按回声忽略" };
+}
+
+/** 语音入口: plan 是 reconcileIntent 审核过的最终意图(LLM 开启时由 HTTP 层异步算好); 为空则用规则解析。 */
+export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null): CommandResult {
+  const echo = voiceEchoResult(e, input);
+  if (echo) return echo;
+  const p = resolvePlan(e, parseIntent(input), plan);
+  // voice_in 事件: 规则路径的字段不变(text / intent); 经过 LLM 时附上 via / 置信度 / 回退原因, 便于回放与评测
+  e.event("voice_in", {
+    text: p.text, intent: p.intent,
+    ...(plan && p.source !== "rule" && { via: p.source, llmIntent: plan.llm?.intent, llmConfidence: plan.llm?.confidence, reconcile: p.reason }),
+    ...(plan?.fallback && { llmFallback: plan.fallback }),
+  });
   const withIntent = (r: CommandResult): CommandResult => {
     if (!r.ok) e.say(r.message);
     return { ...r, intent: p.intent };
@@ -86,15 +123,8 @@ export function handleVoice(e: Engine, input: string): CommandResult {
       if (a) return withIntent(respondHelp(e, a.id, "decline_help", "voice"));
       return negation();
     }
-    case "unwell": {
-      if (!open.length) return { ...raiseHelp(e, null, "语音: 表示不舒服"), intent: p.intent };
-      // 宁可多通知: 表示不舒服时, 所有未回应告警立即升级
-      for (const a of open) {
-        if (a.state === "pending_confirm") escalate(e, a, "elder_unwell");
-        else sendAlertNotice(e, a, "emergency", "老人表示不舒服");
-      }
-      return { ok: true, message: "已立即通知家属/护理端", intent: p.intent };
-    }
+    case "unwell":
+      return { ...elderUnwell(e, "语音: 表示不舒服"), intent: p.intent };
     case "health_ok":
     case "yes": {
       // "嗯/好的"不足以说明身体没事: 健康告警只接受明确表述, 否则继续计时直至升级
@@ -147,6 +177,47 @@ export function handleVoice(e: Engine, input: string): CommandResult {
       // 播报里不念指令原文(避免回声触发), 指令提示走返回值/屏幕
       return { ...reply(false, "这句我没听懂。", "unknown_intent"), hints: ["帮我拿遥控器", "我吃了", "我没事", "不舒服", "呼叫帮助", "取消"] };
   }
+}
+
+/** 老人表示不舒服: 没有未结束告警 -> 主动呼叫(只通知家属, 不拨 120); 有 -> 所有未回应告警立即升级(宁可多通知)。 */
+function elderUnwell(e: Engine, note: string): CommandResult {
+  const open = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || (a.state === "escalated" && !a.elderResponded)));
+  if (!open.length) return raiseHelp(e, null, note);
+  for (const a of open) {
+    if (a.state === "pending_confirm") escalate(e, a, "elder_unwell");
+    else sendAlertNotice(e, a, "emergency", "老人表示不舒服");
+  }
+  return { ok: true, message: "已立即通知家属/护理端" };
+}
+
+/**
+ * 陪伴对话(M3): 只有规则认不出意图、且 LLM 陪伴对话开启时才由 HTTP 层调用。对话与决策写 events 表。
+ * 护栏动作(症状 -> unwell, 要人帮忙 -> call_help)走与语音相同的确定性路径; 回复先过播报安全, 不合格就换兜底文案。
+ */
+export function applyChat(e: Engine, input: string, out: ChatOutcome): CommandResult {
+  const reply = checkSpeakable(out.reply).ok ? out.reply : CANNED.fallback;
+  e.event("llm_chat", {
+    text: input.slice(0, 120), reply, action: out.action, call120: out.call120, replyBy: out.replyBy, flags: out.flags, source: out.source,
+    ...(out.fallback && { fallback: out.fallback }), ...(reply !== out.reply && { engineReplaced: true }),
+  });
+  const r = out.action === "unwell" ? elderUnwell(e, "聊天: 表示不舒服") : out.action === "call_help" ? raiseHelp(e, null, "聊天: 请求帮助", out.call120) : { ok: true, message: out.reply };
+  e.say(reply);
+  return { ...r, ok: true, message: reply, intent: "unknown", chat: out.flags };
+}
+
+/**
+ * 把抓取策略写到取物任务上(M3): 只有 LLM 策略通过 kinematics 复核(在线 IK 无碰撞且能放上托盘)才写入, 否则保持预设。
+ * robot/action 下发关节角时读取; 决策写 events。
+ */
+export function setGraspStrategy(e: Engine, taskId: string, s: GraspStrategy | null, note?: string): void {
+  const t = e.s.tasks[taskId];
+  const it = t?.kind === "fetch" ? item(t.data.itemId!) : undefined;
+  if (!t || !it) return;
+  const here: [number, number, number] = [e.s.robot.x, e.s.robot.y, e.s.robot.yaw];
+  const target = detectedItem(it.id, t.data.detected);
+  const ev = s ? evaluateStrategy(target, here, s) : { ok: false, motion: null, reason: note ?? "no_strategy" };
+  if (ev.ok && s) t.data.graspStrategy = s;
+  e.event("grasp_plan", { taskId, itemId: it.id, source: ev.ok ? "llm" : "preset", used: ev.ok, reason: ev.reason, strategy: s, preset: presetStrategy(target, here) });
 }
 
 export interface TaskCommand { action: "start_patrol" | "start_fetch" | "return_home" | "cancel"; item?: string; laps?: number; taskId?: string }

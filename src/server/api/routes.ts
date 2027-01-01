@@ -7,18 +7,22 @@ import { PRIVACY_NOTICE } from "../core/config";
 import { ackAlert } from "../core/health";
 import { resolveEmergencyCall } from "../core/emergency";
 import { graspable, itemMotion, solvePlace } from "../core/kinematics";
-import { detectedItem, LAYOUT } from "../core/layout";
+import { detectedItem, item, LAYOUT } from "../core/layout";
 import { findPath } from "../core/nav";
 import { ackMed } from "../core/tasks/medication";
 import { confirmFetch, itemTaken } from "../core/tasks/fetch";
+import type { ChatContext } from "../core/llm/chat";
+import { evaluateStrategy, graspContext } from "../core/llm/grasp_planner";
 import type { BandMode, CommandResult, EngineState } from "../core/types";
+import { getLlm } from "../llm/service";
+import type { Engine } from "../core/engine";
 import { patrolJson, resetAll, withEngine } from "../store";
 import * as Q from "./queries";
 
 export interface Ctx { params: string[]; query: URLSearchParams; body: unknown }
 export interface Route { method: "GET" | "POST" | "PATCH" | "PUT"; path: string; help: string; run: (c: Ctx) => Promise<Response> }
 
-const STATUS: Record<string, number> = { echo: 409, invalid: 400, privacy: 400, not_found: 404, conflict: 409, stale: 409, ambiguous: 409, unsupported: 422, unknown_intent: 422 };
+const STATUS: Record<string, number> = { echo: 409, invalid: 400, privacy: 400, not_found: 404, conflict: 409, stale: 409, ambiguous: 409, unsupported: 422, unknown_intent: 422, llm_disabled: 409 };
 export const send = (r: CommandResult) => Response.json(r, { status: r.ok ? 200 : (STATUS[r.code ?? ""] ?? 400) });
 export const fail = (status: number, code: string, message: string) => Response.json({ ok: false, code, message }, { status });
 const ndjson = (rows: unknown[]) => new Response(rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""), { headers: { "content-type": "application/x-ndjson; charset=utf-8" } });
@@ -26,6 +30,21 @@ const ndjson = (rows: unknown[]) => new Response(rows.map((r) => JSON.stringify(
 const command = async (fn: Parameters<typeof withEngine<CommandResult>>[0]) => send((await withEngine(fn)).result);
 const current = async (): Promise<EngineState> => (await withEngine(() => null)).state;
 const runOf = async (q: URLSearchParams) => (q.get("run") === "all" ? null : (await current()).run);
+
+/** M3: 给 LLM 的对话上下文 —— 只有状态标志, 不含称呼 / 联系方式(docs/privacy.md)。 */
+const chatContextOf = (s: EngineState): ChatContext => ({
+  openAlerts: Object.keys(s.alerts).length,
+  medPending: Object.values(s.tasks).filter((t) => t.kind === "med_remind").length,
+  task: s.activeTaskId ? (s.tasks[s.activeTaskId]?.kind ?? null) : null,
+  estop: s.robot.estop,
+});
+/** 老人确认抓取时: 把后台算好的 LLM 抓取策略交给引擎(没算完就记一笔超时, 用预设)。只在 LLM 开启时调用。 */
+const applyGraspPlan = (e: Engine) => {
+  const t = e.activeTask();
+  if (t?.kind !== "fetch" || t.phase !== "confirm") return;
+  const r = getLlm().take(t.id);
+  C.setGraspStrategy(e, t.id, r.resolved ? r.strategy : null, r.resolved ? undefined : "llm_timeout");
+};
 
 /** zod 校验后再执行; 字段错误返回 ok:false + 原因。 */
 function body<S extends z.ZodType>(schema: S, fn: (v: z.output<S>) => Promise<Response>) {
@@ -58,13 +77,43 @@ export const routes: Route[] = [
   { method: "PATCH", path: "config", help: "修改演示参数(部分字段)", run: body(rulesPatch, (v) => command((e) => C.setRules(e, v))) },
   { method: "POST", path: "config/reset", help: "恢复默认参数", run: () => command((e) => C.resetRules(e)) },
 
-  { method: "POST", path: "voice", help: "{text} 模拟 ASR 文本注入", run: body(z.strictObject({ text: z.string().trim().min(1).max(100) }), (v) => command((e) => C.handleVoice(e, v.text))) },
+  { method: "POST", path: "voice", help: "{text} 模拟 ASR 文本注入(LLM 开启时先做 LLM 意图, 失败回退规则; 规则认不出且开启陪伴对话时转聊天)", run: body(z.strictObject({ text: z.string().trim().min(1).max(100) }), async (v) => {
+    const llm = getLlm();
+    // LLM 关闭(默认): 与以前完全一样, 规则意图
+    if (!llm.enabled) return send((await withEngine((e) => C.handleVoice(e, v.text))).result);
+    const plan = await llm.intent(v.text);
+    if (plan.intent === "yes") await llm.settle(800); // 回答"是" = 开始抓取: 后台的抓取策略最多等一小会儿
+    if (plan.intent === "unknown" && llm.settings.chat) {
+      // 规则与 LLM 都认不出: 先过回声检查, 再交给陪伴对话(护栏在 core/llm/chat.ts)
+      const chk = await withEngine((e) => C.voiceEchoResult(e, v.text));
+      if (chk.result) return send(chk.result);
+      const out = await llm.chat(v.text, chatContextOf(chk.state));
+      return send((await withEngine((e) => C.applyChat(e, v.text, out))).result);
+    }
+    return send((await withEngine((e) => { if (plan.intent === "yes") applyGraspPlan(e); return C.handleVoicePlan(e, v.text, plan); })).result);
+  }) },
+  { method: "POST", path: "chat", help: "{text} 陪伴对话(带护栏: 不诊断 / 不给剂量; 症状 → unwell, 要人帮忙 → 呼叫帮助)", run: body(z.strictObject({ text: z.string().trim().min(1).max(120) }), async (v) => {
+    const llm = getLlm();
+    if (!llm.enabled || !llm.settings.chat) return fail(409, "llm_disabled", "LLM 陪伴对话未开启: 在 .env 配置 HOME_CARE_LLM_BASE_URL / HOME_CARE_LLM_API_KEY / HOME_CARE_LLM_MODEL, 或 POST /api/llm {\"mode\":\"mock\"}");
+    const chk = await withEngine((e) => C.voiceEchoResult(e, v.text));
+    if (chk.result) return send(chk.result);
+    const out = await llm.chat(v.text, chatContextOf(chk.state));
+    return send((await withEngine((e) => C.applyChat(e, v.text, out))).result);
+  }) },
+  { method: "GET", path: "llm", help: "LLM 状态: 是否启用 / 模式 / 模型(不含密钥)", run: async () => Response.json(getLlm().status()) },
+  { method: "POST", path: "llm", help: "{mode: off|env|mock} 运行期切换(重启后恢复为 .env 的设置)", run: body(z.strictObject({ mode: z.enum(["off", "env", "mock"]) }), async (v) => Response.json(getLlm().setMode(v.mode))) },
+  { method: "POST", path: "llm/mock", help: "给 mock 客户端排脚本 {kind?: intent|chat|grasp, response, times?}; 空 body = 清空", run: body(z.strictObject({ kind: z.enum(["intent", "chat", "grasp"]).optional(), response: z.string().min(1).max(1000).optional(), times: z.number().int().min(1).max(10).optional() }), async (v) =>
+    Response.json(v.response === undefined ? getLlm().clearMock() : getLlm().scriptMock({ kind: v.kind, response: v.response, times: v.times }))) },
   { method: "POST", path: "task", help: "{action: start_patrol|start_fetch|return_home|cancel|reset}", run: body(z.strictObject({ action: z.enum(["start_patrol", "start_fetch", "return_home", "cancel", "reset"]), item: z.string().max(30).optional(), laps: z.number().int().min(1).max(10).optional(), task_id: z.string().max(40).optional() }), async (v) => {
     if (v.action === "reset") { const s = await resetAll({ keepHistory: false, clock: "realtime" }); return send({ ok: true, message: "已重置", run: s.run }); }
     const action = v.action;
     return command((e) => C.taskCommand(e, { action, item: v.item, laps: v.laps, taskId: v.task_id }));
   }) },
-  { method: "POST", path: "fetch/confirm", help: "{answer: yes|no} 页面确认抓取", run: body(z.strictObject({ answer: z.enum(["yes", "no"]) }), (v) => command((e) => confirmFetch(e, v.answer === "yes"))) },
+  { method: "POST", path: "fetch/confirm", help: "{answer: yes|no} 页面确认抓取(LLM 开启时先取后台算好的抓取策略)", run: body(z.strictObject({ answer: z.enum(["yes", "no"]) }), async (v) => {
+    const llm = getLlm();
+    if (v.answer === "yes" && llm.enabled) await llm.settle(800);
+    return send((await withEngine((e) => { if (v.answer === "yes" && llm.enabled) applyGraspPlan(e); return confirmFetch(e, v.answer === "yes"); })).result);
+  }) },
   { method: "POST", path: "fetch/taken", help: "托盘物品已取走", run: () => command((e) => itemTaken(e)) },
 
   { method: "POST", path: "med/trigger", help: "{elder_id} 手动触发服药提醒", run: body(z.strictObject({ elder_id: elderId, schedule_id: z.string().max(40).optional() }), (v) => command((e) => C.triggerMed(e, v.elder_id, v.schedule_id))) },
@@ -173,18 +222,26 @@ export const routes: Route[] = [
     const t = a ? s.tasks[a.taskId] : null;
     const here = [s.robot.x, s.robot.y, s.robot.yaw];
     const it = a?.itemId ? detectedItem(a.itemId, t?.data.itemId === a.itemId ? t?.data.detected : undefined) : null;
+    // M3: LLM 抓取策略只有通过 kinematics 复核才会写在任务上; 抓取与放托盘沿用同一俯角(doc_issues E); 卸载别的物品时仍用预设
+    const planned = it && t && t.kind === "fetch" && a?.itemId === t.data.itemId && t.data.graspStrategy ? evaluateStrategy(it, here, t.data.graspStrategy) : null;
     // 俯角只取决于抓取时的几何; 换了位置才需要放下(卸载)时, 退回标称 P1 位姿解出的关节角
-    const grasp = it && (graspable(it, here).motion ?? itemMotion(it, LAYOUT.waypoints.find((w) => w.id === "P1")!.pose));
+    const grasp = it && (planned?.ok ? planned.motion : (graspable(it, here).motion ?? itemMotion(it, LAYOUT.waypoints.find((w) => w.id === "P1")!.pose)));
     const joints =
       a?.kind === "grasp" ? grasp
       : a?.kind === "place_tray" ? (it && grasp && solvePlace(it, grasp, here))
       : a?.kind === "safe_pose" ? { safe: presets.safe_pose }
       : null;
     return Response.json({ ok: true, navMode: s.robot.navMode, estop: s.robot.estop, action: a && {
-      joints,
+      joints, grip: planned?.ok && t?.data.graspStrategy ? { grip: t.data.graspStrategy.grip, speed: t.data.graspStrategy.speed, source: "llm" } : null,
       width: it ? Math.min(it.size[0], it.size[1]) : null, actionId: a.id, kind: a.kind, waypointId: a.waypointId ?? null, goal: a.kind === "navigate" && w ? { x: w.pose[0], y: w.pose[1], yawDeg: w.pose[2] } : null, itemId: a.itemId ?? null, timeoutS: a.timeoutS } });
   } },
-  { method: "POST", path: "robot/action-result", help: "ROS 桥上报动作结果(过期 id 会被拒绝)", run: body(z.strictObject({ action_id: z.string().max(40), success: z.boolean(), arrival_error_m: z.number().min(0).max(20).optional(), arrival_error_deg: z.number().min(0).max(180).optional(), pose: z.tuple([z.number(), z.number(), z.number()]).optional(), item_pose: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(), message: z.string().max(200).optional() }), (v) => command((e) => C.actionResult(e, v.action_id, { success: v.success, arrivalErrorM: v.arrival_error_m, arrivalErrorDeg: v.arrival_error_deg, pose: v.pose, itemPose: v.item_pose, message: v.message }))) },
+  { method: "POST", path: "robot/action-result", help: "ROS 桥上报动作结果(过期 id 会被拒绝)", run: body(z.strictObject({ action_id: z.string().max(40), success: z.boolean(), arrival_error_m: z.number().min(0).max(20).optional(), arrival_error_deg: z.number().min(0).max(180).optional(), pose: z.tuple([z.number(), z.number(), z.number()]).optional(), item_pose: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(), message: z.string().max(200).optional() }), async (v) => {
+    const { result, state } = await withEngine((e) => C.actionResult(e, v.action_id, { success: v.success, arrivalErrorM: v.arrival_error_m, arrivalErrorDeg: v.arrival_error_deg, pose: v.pose, itemPose: v.item_pose, message: v.message }));
+    // M3: 识别成功且任务进入"等老人确认" → 后台规划抓取策略。不等待(bridge 的请求超时只有 2 s), 等老人确认时再取用
+    const t = state.activeTaskId ? state.tasks[state.activeTaskId] : null;
+    if (result.ok && v.item_pose && state.robot.navMode === "external" && t?.kind === "fetch" && t.phase === "confirm") getLlm().request(t.id, graspContext(item(t.data.itemId!)!, [state.robot.x, state.robot.y, state.robot.yaw], t.data.detected));
+    return send(result);
+  }) },
 ];
 
 export function match(method: string, segments: string[]) {

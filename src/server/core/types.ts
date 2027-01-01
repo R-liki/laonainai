@@ -181,6 +181,19 @@ export interface TaskData {
   retries?: number;
   interrupted?: number;
   resumed?: number;
+  // 抓取策略(M3): LLM 给出的参数, 只在"可抓(在线 IK 无碰撞且能放上托盘)"时才写入; 没写就用 kinematics 预设
+  graspStrategy?: GraspStrategy;
+}
+
+/** 抓取策略参数。数值最终都要经过 kinematics 的可抓性检查, 不通过就回退预设。 */
+export interface GraspStrategy {
+  pitchDeg: number; // 末端俯角(度), 90 = 水平伸出, 越小越陡
+  approachM: number; // 预抓取点离抓取点的距离
+  liftM: number; // 抓住后抬起高度
+  grip: "gentle" | "firm";
+  speed: "slow" | "normal";
+  source: "llm" | "preset";
+  reason: string;
 }
 
 export interface NavPlan {

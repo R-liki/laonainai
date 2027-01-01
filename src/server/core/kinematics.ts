@@ -83,7 +83,7 @@ function collides(q: number[], pose: number[]): boolean {
 
 export interface Motion { pitchDeg: number; eeZ: number; pre: number[]; grasp: number[]; lift: number[] }
 interface SolveOpts { support?: number; approach?: number; lift?: number; pitches?: number[]; vertical?: boolean; top?: number }
-const PITCHES = Array.from({ length: 19 }, (_, i) => 90 - 5 * i);
+export const PITCHES = Array.from({ length: 19 }, (_, i) => 90 - 5 * i);
 
 /** target: 物体中心(机器人系); support: 支撑面高度(决定手指能降到多低)。 */
 export function solveMotion(target: Vec, pose: number[], opts: SolveOpts = {}): Motion | null {
@@ -112,7 +112,7 @@ export function solveMotion(target: Vec, pose: number[], opts: SolveOpts = {}): 
   return null;
 }
 
-const bottomOf = (it: Item) => it.pose[2] - it.size[2] / 2;
+export const bottomOf = (it: Item) => it.pose[2] - it.size[2] / 2;
 export const itemMotion = (it: Item, pose: number[]) => solveMotion(toRobot(it.pose, pose), pose, { support: bottomOf(it), top: it.pose[2] + it.size[2] / 2 });
 
 /** 放托盘: 与抓取同俯角(否则物体会倾斜着压到托盘), 物体底面离托盘 5 mm 松手。 */
