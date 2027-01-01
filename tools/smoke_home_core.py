@@ -125,6 +125,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:3000")
     ap.add_argument("--rounds", type=int, default=1)
+    ap.add_argument("--keep", action="store_true", help="跑完不 reset(默认最后 reset 回实时时钟): 保留最后一轮的数据, 便于 tools/collect_metrics.py 采集")
     args = ap.parse_args()
     api = Api(args.base)
     passed, latencies, patrols = 0, [], []
@@ -138,7 +139,8 @@ def main() -> int:
             print(f"round {i + 1:02d} PASS  停车延迟 {r['stop_latency_ms']} ms  巡检 {r['patrol_s']} s(仿真)")
         except Exception as err:  # noqa: BLE001 - 冒烟脚本需记录任何失败
             print(f"round {i + 1:02d} FAIL  {err}")
-    api.call("reset", {"clock": "realtime"})
+    if not args.keep:
+        api.call("reset", {"clock": "realtime"})
     print(f"\n三幕连续 {args.rounds} 轮: 通过 {passed}/{args.rounds}; 用时 {time.time() - t0:.0f} s")
     if latencies:
         print(f"停车延迟最大 {max(latencies)} ms; 巡检一圈 {min(patrols)}–{max(patrols)} s (仿真时间)")
