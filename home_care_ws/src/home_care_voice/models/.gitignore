@@ -1,0 +1,4 @@
+# 模型目录只放下载 / 解压出来的大文件(单个 onnx 几十到上百 MB), 一律不入库。
+# 下载脚本: scripts/install_models.sh
+*
+!.gitignore

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>home_care_voice</name>
+  <version>1.0.0</version>
+  <description>颐护智伴: 语音闭环(唤醒 / ASR / TTS / 回声防线), 没有模型时自动降级为文本 / WAV 注入。</description>
+  <maintainer email="team@example.com">home-care</maintainer>
+  <license>Apache-2.0</license>
+
+  <!-- 只有 voice_node.py 需要 ROS 2; 其余模块是纯 Python, 可脱离 ROS 单测 -->
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>alsa-utils</exec_depend>
+  <!-- 可选, 不作为硬依赖: sherpa-onnx(pip), sounddevice(pip, 需要系统 libportaudio2) -->
+  <test_depend>python3-pytest</test_depend>
+
+  <export><build_type>ament_python</build_type></export>
+</package>

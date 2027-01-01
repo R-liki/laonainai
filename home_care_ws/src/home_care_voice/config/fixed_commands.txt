@@ -1,0 +1,15 @@
+# 固定指令(ASR 识别率评测用): 第 i 行对应录音 <wav 目录>/0i.wav(01.wav … 10.wav)。
+# 每行 = 指令原文 + 可选注释(# 之后), 评测时只比对原文, 规范化(去标点 / 空白)后逐字相等才算对。
+# 行尾注释里的意图是后端 src/server/core/voice.ts parseIntent 的解析结果(2027-01-01 用 tsx 核对)。
+# 判定: 10 条里 ≥ 9 条正确 → 通过; 本机没有模型, 识别率为"待测"。
+# 录音要求: 安静环境、正常语速和音量、单声道(任意采样率, 脚本会重采样到 16 kHz), 每条 2–4 秒。
+帮我拿遥控器      # fetch / remote
+我吃了            # med_ack
+我没事            # health_ok
+不舒服            # unwell
+呼叫帮助          # call_help
+取消              # cancel
+再说一遍          # repeat
+需要帮助          # need_help
+回去充电          # go_home
+是的              # yes
