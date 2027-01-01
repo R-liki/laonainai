@@ -147,6 +147,32 @@ describe.skipIf(!BASE)("HTTP API", () => {
     expect(after.length).toBeGreaterThan(0);
   });
 
+  it("GET /api/events?latest=N: 最近 N 条(按 id 升序), 不必先拉上千条再取最后一个; next 游标与 limit 模式同一算法", async () => {
+    await reset(); // 手动时钟: 引擎不随时间推进, 事件表只随下面的调用变化
+    const texts = ["唱首歌", "讲个笑话", "背首诗"]; // 规则认不出(422): 不产生任务, 只记 voice_in
+    for (const text of texts) await post("voice", { text });
+    const mine = ((await get("events?type=voice_in&limit=1000")).items as Json[]).filter((e) => texts.includes(e.payload?.text)); // 本轮注入的语音事件, id 升序
+    expect(mine.map((e) => e.payload.text)).toEqual(texts);
+    // latest=2 = 第 2、3 条(升序); limit=2 取的是最早的 2 条
+    const latest = await get("events?type=voice_in&latest=2");
+    expect(latest.ok).toBe(true);
+    expect(latest.items).toEqual(mine.slice(1));
+    expect((await get("events?type=voice_in&limit=2")).items).toEqual(mine.slice(0, 2));
+    // next 与 limit 模式是同一个算法: 本次返回的最后一条的 id(一条都没返回时 = after, 这里 after 缺省为 0)。
+    // latest 模式下它就是本轮最新一条的 id, 可直接当作下一次的 ?after= 去增量拉取: 只拿比它更新的事件(现在没有 → 空, next 原样回传)
+    expect(latest.next).toBe(mine.at(-1)!.id);
+    expect(await get(`events?after=${latest.next}&type=voice_in`)).toEqual({ ok: true, items: [], next: latest.next });
+    // 不带 type: 全部类型里最近的 2 条 = 全部事件的最后 2 条
+    expect((await get("events?latest=2")).items).toEqual((await get("events?limit=1000")).items.slice(-2));
+    // limit 与 latest 同给: 以 latest 为准
+    expect((await get("events?type=voice_in&limit=1&latest=2")).items).toEqual(mine.slice(1));
+    // after 与 latest 不共用
+    expect(await call("GET", "events?after=1&latest=2")).toMatchObject({ status: 400, body: { ok: false, code: "invalid" } });
+    // 空的 after= 当没给; 非整数条数先取整(2.7 原样交给 SQL 的 LIMIT 会 500)
+    expect((await get("events?after=&latest=2")).items).toEqual(mine.slice(1));
+    expect((await get("events?latest=2.7")).items).toEqual(mine.slice(1));
+  });
+
   it("外部执行器模式: 下发动作 / 过期结果拒收", async () => {
     await reset();
     await post("robot/mode", { mode: "external" });

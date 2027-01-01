@@ -35,6 +35,13 @@ const ndjson = (rows: unknown[]) => new Response(rows.map((r) => JSON.stringify(
 const command = async (fn: Parameters<typeof withEngine<CommandResult>>[0]) => send((await withEngine(fn)).result);
 const current = async (): Promise<EngineState> => (await withEngine(() => null)).state;
 const runOf = async (q: URLSearchParams) => (q.get("run") === "all" ? null : (await current()).run);
+/** 列表条数: 缺省 / 非法 → fallback, 夹在 1..1000(events 的 limit 与 latest、vitals 的 limit 共用)。先取整: 2.7 原样交给 SQL 的 LIMIT 会报错 → 500。 */
+const count = (raw: string | null, fallback: number) => Math.min(Math.max(Math.trunc(Number(raw) || fallback), 1), 1000);
+/** 游标(events / events/stream 的 after): 事件 id 是整数, 先取整 —— 2.7 / -1.5 / Infinity 原样交给 SQL 的 bigint 比较会报错(events 接口 500, stream 里被 catch 吞掉 = 连着却永远不推); 非数值 / 非有限 → 0(从头拉)。 */
+const cursor = (raw: string | null): number => {
+  const n = Math.trunc(Number(raw));
+  return Number.isFinite(n) ? n : 0;
+};
 
 /** M3: 给 LLM 的对话上下文 —— 只有状态标志, 不含称呼 / 联系方式(docs/privacy.md)。 */
 const chatContextOf = (s: EngineState): ChatContext => ({
@@ -181,17 +188,21 @@ export const routes: Route[] = [
     if (!r) return fail(404, "not_found", "报告不存在");
     return c.query.get("format") === "md" ? new Response(Q.reportMarkdown(r), { headers: { "content-type": "text/markdown; charset=utf-8" } }) : Response.json({ ok: true, report: r });
   } },
-  { method: "GET", path: "vitals", role: "caregiver", help: "手环读数 (?device_id&limit)", run: async (c) => { const limit = Math.min(Math.max(Number(c.query.get("limit")) || 100, 1), 1000); return Response.json({ ok: true, items: await Q.listVitals((await current()).run, c.query.get("device_id"), limit) }); } },
-  { method: "GET", path: "events", role: "caregiver", help: "事件流(增量) ?after=<id>&type=say", run: async (c) => {
-    const after = Number(c.query.get("after")) || 0;
-    const limit = Math.min(Math.max(Number(c.query.get("limit")) || 200, 1), 1000);
-    const items = await Q.listEvents((await current()).run, after, limit, c.query.get("type") ?? undefined);
+  { method: "GET", path: "vitals", role: "caregiver", help: "手环读数 (?device_id&limit)", run: async (c) => Response.json({ ok: true, items: await Q.listVitals((await current()).run, c.query.get("device_id"), count(c.query.get("limit"), 100)) }) },
+  { method: "GET", path: "events", role: "caregiver", help: "事件流。?after=<id>&limit=<n>&type=say: 从 after 之后按 id 升序(增量轮询用, 默认 200 条); 或 ?latest=<n>: 只取最近 n 条(同样按 id 升序返回, 要最近一条用 latest=1)。limit 与 latest 同给以 latest 为准; after 与 latest 不能同用(400)", run: async (c) => {
+    const after = cursor(c.query.get("after"));
+    const latest = c.query.has("latest");
+    if (latest && (c.query.get("after") ?? "").trim() !== "") return fail(400, "invalid", "after 与 latest 不能同时使用: 从某条之后继续拉用 after, 只取最近几条用 latest"); // 空的 after= 当没给
+    const n = count(latest ? c.query.get("latest") : c.query.get("limit"), 200); // latest 的默认值与上限(1000)沿用 limit 的
+    const type = c.query.get("type") ?? undefined;
+    const items = await (latest ? Q.latestEvents((await current()).run, n, type) : Q.listEvents((await current()).run, after, n, type));
+    // next = 本次返回的最后一条的 id(一条都没返回时 = after), 增量方直接当作下一次的 ?after=; latest 模式下就是本轮最新一条的 id, 之后可从它继续增量拉取
     return Response.json({ ok: true, items, next: items.at(-1)?.id ?? after });
   } },
   { method: "GET", path: "events/stream", help: "SSE 实时推送: alert / emergency_call / notification / say / task 事件 (?after=<id>)", run: async (c) => {
     const encoder = new TextEncoder();
     const types = new Set(["alert", "emergency_call", "notification", "say", "task"]);
-    let after = Number(c.query.get("after")) || 0;
+    let after = cursor(c.query.get("after"));
     let timer: ReturnType<typeof setInterval> | undefined;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {

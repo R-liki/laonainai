@@ -51,6 +51,12 @@ export async function listEvents(run: number, after: number, limit: number, type
   return db.select().from(T.events).where(and(eq(T.events.run, run), gt(T.events.id, after), type ? eq(T.events.type, type) : undefined)).orderBy(asc(T.events.id)).limit(limit);
 }
 
+/** 最近 count 条: 按 id 降序取, 再按 id 升序返回, 输出形状与 listEvents 一致 —— "只要最近一条"不必先拉上千条再取最后一个。 */
+export async function latestEvents(run: number, count: number, type?: string) {
+  const rows = await db.select().from(T.events).where(and(eq(T.events.run, run), type ? eq(T.events.type, type) : undefined)).orderBy(desc(T.events.id)).limit(count);
+  return rows.sort((a, b) => a.id - b.id);
+}
+
 export const listAlerts = (run: number | null) => db.select().from(T.alerts).where(runFilter(T.alerts.run, run)).orderBy(desc(T.alerts.startedAt), desc(T.alerts.alertId)).limit(200);
 export const listTasks = (run: number | null) => db.select().from(T.tasks).where(runFilter(T.tasks.run, run)).orderBy(desc(T.tasks.createdAt), desc(T.tasks.taskId)).limit(200);
 export const listMedLogs = (run: number | null) => db.select().from(T.medLogs).where(runFilter(T.medLogs.run, run)).orderBy(desc(T.medLogs.taskId)).limit(200);
