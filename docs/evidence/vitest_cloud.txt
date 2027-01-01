@@ -1,0 +1,12 @@
+
+ RUN  v5.1.2 /home/z/projects/draft-9449f967-e497-4c20-9a99-3f88f5700819/laonainai
+
+
+ Test Files  8 passed (8)
+      Tests  253 passed (253)
+   Start at  22:30:58
+   Duration  12.69s (tests 96%, import 3%)
+
+    Isolate  8 workers spawned · ~110ms startup each (spawn + environment, per file)
+             at least ~767ms faster with isolate: false — reuses workers across files instead of one per file
+

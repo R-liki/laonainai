@@ -1,0 +1,71 @@
+
+> lint
+> eslint .
+
+
+> build
+> next build
+
+▲ Next.js 16.4.6 (Turbopack)
+- Environments: .env
+✓ Running next.config.ts took 27ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 3.9s
+  Running TypeScript ...
+  Finished TypeScript in 6.3s ...
+  Collecting page data using 1 worker ...
+  Generating static pages using 1 worker (0/6) ...
+  Generating static pages using 1 worker (1/6) 
+  Generating static pages using 1 worker (2/6) 
+  Generating static pages using 1 worker (4/6) 
+✓ Generating static pages using 1 worker (6/6) in 206ms
+Turbopack build encountered 1 warning:
+./src/server/identity.ts:47:10
+Warning: Dynamic filesystem access causes tracing of the whole project
+  [90m45 |[0m [36mexport[0m [36mfunction[0m identityKeySource(): [32m"env"[0m | [32m"file"[0m | [36mnull[0m {
+  [90m46 |[0m   [36mif[0m (envKey()) [36mreturn[0m [32m"env"[0m;
+[33m[1m>[0m [90m47 |[0m   [36mreturn[0m existsSync(keyFile()) ? [32m"file"[0m : [36mnull[0m;
+  [90m   |[0m          [33m[1m^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m48 |[0m }
+  [90m49 |[0m
+  [90m50 |[0m [35m/** 文件内容: 原始 32 字节, 或 base64 /[0m hex 文本(openssl rand -base64 [35m32[0m > 文件 也行); 其...
+
+Static analysis determined that this filesystem access causes the whole project to be traced and included in the output.
+This is usually unintentional and leads to all source files (including the public folder) to be deployed as part of the server code.
+This can slow down deployments or lead to failures when size limits are exceeded.
+To resolve this, you can
+- make sure the path is statically scoped to some subfolder, for example path.join(process.cwd(), 'data', bar), or
+- only use them in development, or
+- opt out by adding an ignore comment to the highlighted call: fs.existsSync(/*turbopackIgnore: true*/ ...), or
+- remove them.
+
+Import traces:
+  App Route:
+    ./src/server/identity.ts
+    ./src/server/api/routes.ts
+    ./src/app/route.ts
+
+  Instrumentation:
+    ./src/server/identity.ts
+    ./src/server/store.ts
+    ./src/server/ticker.ts
+    ./src/instrumentation.ts
+
+
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ○ /_not-found
+├ ƒ /api/[...path]
+├ ƒ /api/health
+├ ○ /console
+├ ○ /family
+├ ○ /login
+└ ○ /screen
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

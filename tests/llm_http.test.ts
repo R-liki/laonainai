@@ -263,12 +263,21 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
     expect(await lastEvent("llm_chat")).toMatchObject({ text: "我胸口闷得慌", action: "unwell", call120: false, replyBy: "llm", source: "llm", flags: { ...ALL_FALSE, symptom: true } });
 
     // 模型没标求助, 但原话命中求助关键词 → call_help; 原话没有 120 → 不含 120
+    // (用规则认不出的说法: "我不行了 / 撑不住了" 这类现在由规则直接判成 call_help, 不再进聊天)
     await reset();
-    const h = await post("voice", { text: "我不行了, 快找人" }); // 无脚本 → 默认应答
+    const h = await post("voice", { text: "麻烦找个人过来搭把手" }); // 无脚本 → 默认应答
     expect(h.body).toMatchObject({ ok: true, intent: "unknown", message: "我在呢。" });
     expect((await state()).alerts.map((a: Json) => a.type)).toEqual(["call_help"]);
     expect((await get("emergency")).items[0].channels).toEqual(["family"]);
-    expect(await lastEvent("llm_chat")).toMatchObject({ text: "我不行了, 快找人", action: "call_help", call120: false, source: "llm" });
+    expect(await lastEvent("llm_chat")).toMatchObject({ text: "麻烦找个人过来搭把手", action: "call_help", call120: false, source: "llm" });
+
+    // 规则直接认出"我不行了"(不需要 LLM): 关键意图规则说了算, LLM 默认应答被否决
+    await reset();
+    const direct = await post("voice", { text: "我不行了, 快找人" });
+    expect(direct.body).toMatchObject({ ok: true, intent: "call_help" });
+    expect((await state()).alerts.map((a: Json) => a.type)).toEqual(["call_help"]);
+    expect(await lastEvent("voice_in")).toMatchObject({ intent: "call_help", via: "rule", reconcile: "rule_critical_kept" });
+    expect(await events("llm_chat")).toEqual([]);
   });
 
   it("聊天护栏: 剂量 / 诊断 → 固定文案; 不合法输出 / 含指令词 → 兜底文案且不建任务", async () => {
@@ -325,11 +334,14 @@ describe.skipIf(!BASE)("LLM HTTP(mock 脚本)", () => {
     expect((await events("voice_in")).length).toBe(voiceIn); // 回声不产生 voice_in
     expect((await events("voice_echo_ignored")).map((e) => e.text)).toContain(s1.lastSay);
 
-    // 回声窗口(8 s + 每字 250 ms, 这句 13 字 → 11.25 s)过后不再当回声: 同一句按规则解析, 已有取物任务 → conflict
+    // 回声窗口(8 s + 每字 250 ms, 这句 13 字 → 11.25 s)过后不再当回声: 同一句不再是 echo(这句已不含指令词, 走陪伴对话分支)
     await step(13);
+    const ignored = (await events("voice_echo_ignored")).length;
     const again = await post("voice", { text: s1.lastSay });
-    expect(again.status).toBe(409);
-    expect(again.body.code).toBe("conflict");
+    expect(again.status).toBe(200);
+    expect(again.body.code).not.toBe("echo");
+    expect((await events("voice_echo_ignored")).length).toBe(ignored);
+    expect(openTasks(await state()).map((t) => t.kind)).toEqual(["fetch"]); // 取物任务不受回声影响
 
     await reset();
     await script({ kind: "chat", response: '{"reply":"今天天气不错, 适合到窗边坐一会儿。"}' });
