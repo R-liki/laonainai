@@ -40,8 +40,12 @@ ros2 launch home_care_bringup home_care_full.launch.py asr_source:=sherpa tts_en
 ## 验证情况(如实)
 
 - **未在 ROS 2 里运行**(云端沙箱没有 ROS 2 / Gazebo): 只做了结构单测 `test/test_full_launch.py`(用桩模块替代 launch,
-  检查参数声明、透传到三个 launch 文件的参数名都真实存在、`band:=none` 与 `voice:=false` 的启停条件、延后启动), 以及 Python 3.10 语法检查:
-  `python3 -m pytest -q home_care_ws/src/home_care_bringup/test`。
+  检查参数声明、透传到三个 launch 文件的参数名都真实存在且被读取、各参数默认值与目标文件一致、`band:=none` 与 `voice:=false` 的启停条件、延后启动),
+  以及 Python 3.10 语法检查: `python3 -m pytest -q home_care_ws/src/home_care_bringup/test`。
+  桩模块的导出面按 Humble 的 `launch` 源码(各 `__init__.py` 的 `__all__`)造: 首版 `from launch.conditions import PythonExpression` 在 Humble 上会 ImportError
+  (它在 `launch.substitutions`), 单测当时没抓住, 审查时按源码核对后已改正并加了 import 面的用例。
+- 按源码核对的 Humble 语义(未实机验证): `IncludeLaunchDescription` 没声明的参数名不报错、只是被静默忽略(所以上面的参数名检查有必要);
+  `TimerAction` 到点才把动作交回 launch 机制, `GroupAction(condition=)` 在那时求值; `PythonExpression` 把各段拼接后 `eval`, `IfCondition` 按 `true / false` 判断。
 - 目标机验证步骤: `colcon build` → 起后端 → `ros2 launch home_care_bringup home_care_full.launch.py` →
   `ros2 node list` 应看到 `home_care_bridge` `home_care_band` `home_care_voice` → `ros2 topic echo /home/bracelet/health --once` 有样本 →
   `ros2 topic pub -1 /home/voice/text std_msgs/msg/String "{data: 帮我拿遥控器}"` 后页面出现取物任务。

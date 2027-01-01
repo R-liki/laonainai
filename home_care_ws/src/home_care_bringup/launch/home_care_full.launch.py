@@ -19,9 +19,10 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, TimerAction
-from launch.conditions import IfCondition, PythonExpression
+from launch.conditions import IfCondition
 from launch.launch_description_sources import AnyLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+# PythonExpression 在 launch.substitutions 里(Humble 的 launch.conditions 不导出它: 只有 IfCondition / UnlessCondition / LaunchConfigurationEquals ...)
+from launch.substitutions import LaunchConfiguration, PythonExpression
 
 # 透传的参数名; band 的 source 参数由本文件的 band 参数换算
 SIM_ARGS = ("body_type", "gui", "rviz", "bridge", "api_base", "elder_pose")
@@ -60,7 +61,10 @@ def include(pkg: str, filename: str, arguments: dict) -> IncludeLaunchDescriptio
 
 
 def delayed(action, condition=None):
-    """延后启动; 带 condition 时包一层 GroupAction(IncludeLaunchDescription 自己不带 condition 参数)。"""
+    """延后启动; 带 condition 时包一层 GroupAction。
+
+    TimerAction 到点才把 actions 交回 launch 机制, 条件在那时才求值(不是 launch 开始时)。
+    IncludeLaunchDescription 的 **kwargs 其实会转给 Action, 直接写 condition= 也能用; 包一层 GroupAction 让"到点再判断"的意图一目了然。"""
     grouped = GroupAction(condition=condition, actions=[action]) if condition is not None else action
     return TimerAction(period=NODE_DELAY_S, actions=[grouped])
 
@@ -75,7 +79,9 @@ def generate_launch_description() -> LaunchDescription:
         *[DeclareLaunchArgument(name, default_value=default) for name, default in VOICE_DEFAULTS.items()],
         *[model_arg(name, kind, models_dir) for name, kind in (("asr_model", "asr"), ("tts_model", "tts"), ("kws_model", "kws"))],
     ]
+    # PythonExpression 把各段拼成一个字符串再 eval("'fake' != 'none'"), 结果 str() 后交给 IfCondition 按 true / false 判断: band 为 fake / bleak → 'True', none → 'False'
     band_condition = PythonExpression(["'", LaunchConfiguration("band"), "' != 'none'"])
+    # IfCondition 只认 true / 1 / false / 0(不区分大小写), 别的值(如 voice:=yes)启动即报错
     voice_condition = IfCondition(LaunchConfiguration("voice"))
     return LaunchDescription(args + [
         include("home_care_gazebo", "home_sim.launch.py", sim_arguments()),
