@@ -26,10 +26,13 @@ const HISTORY_TURNS = 4;
 const HISTORY_TTL_MS = 10 * 60_000;
 const PLAN_TTL_MS = 60_000;
 
+/** 后台抓取规划的结果: strategy 为 null 时 reason 说明原因(llm_invalid_output / 请求错误码 / llm_error)。 */
+export type GraspOutcome = { strategy: GraspStrategy | null; reason?: string };
+
 export class LlmService {
   private client: LlmClient | null = null;
   private readonly mock = new MockLlmClient();
-  private readonly plans = new Map<string, { p: Promise<void>; done: boolean; value: GraspStrategy | null }>();
+  private readonly plans = new Map<string, { p: Promise<void>; done: boolean; value: GraspOutcome }>();
   private turns: { turn: ChatTurn; at: number }[] = [];
 
   constructor(public settings: LlmSettings) {
@@ -117,7 +120,7 @@ export class LlmService {
   request(taskId: string, ctx: GraspContext): boolean {
     if (!this.client || !ctx.feasiblePitches.length || this.plans.has(taskId)) return false;
     // 结果直接存进 entry: promise 的回调总是异步执行, 不能在 take() 里靠 then 取值
-    const entry: { p: Promise<void>; done: boolean; value: GraspStrategy | null } = { done: false, value: null, p: Promise.resolve() };
+    const entry: { p: Promise<void>; done: boolean; value: GraspOutcome } = { done: false, value: { strategy: null }, p: Promise.resolve() };
     entry.p = (async () => {
       entry.value = await this.planGrasp(ctx);
       entry.done = true;
@@ -127,12 +130,13 @@ export class LlmService {
     return true;
   }
 
-  private async planGrasp(ctx: GraspContext): Promise<GraspStrategy | null> {
+  private async planGrasp(ctx: GraspContext): Promise<GraspOutcome> {
     try {
       const raw = await this.client!.complete({ kind: "grasp", messages: buildGraspMessages(ctx), maxTokens: 120, temperature: 0 });
-      return parseStrategy(raw, ctx);
-    } catch {
-      return null;
+      const strategy = parseStrategy(raw, ctx);
+      return strategy ? { strategy } : { strategy: null, reason: "llm_invalid_output" }; // LLM 没给出合法策略: 与"没算完"区分开
+    } catch (err) {
+      return { strategy: null, reason: (err as { code?: string })?.code ?? "llm_error" };
     }
   }
 
@@ -142,11 +146,11 @@ export class LlmService {
     if (running.length) await Promise.race([Promise.allSettled(running), sleep(maxWaitMs)]);
   }
 
-  /** 取走某任务的规划结果并清掉记录: resolved = 已算完(strategy 可能是 null = LLM 没给出合法策略), 没算完 = resolved:false。 */
-  take(taskId: string): { resolved: true; strategy: GraspStrategy | null } | { resolved: false } {
+  /** 取走某任务的规划结果并清掉记录: resolved = 已算完(strategy 为 null 时带 reason 说明为什么没有), 没算完 = resolved:false(调用方按超时处理)。 */
+  take(taskId: string): { resolved: true; strategy: GraspStrategy | null; reason?: string } | { resolved: false } {
     const entry = this.plans.get(taskId);
     this.plans.delete(taskId);
-    return entry?.done ? { resolved: true, strategy: entry.value } : { resolved: false };
+    return entry?.done ? { resolved: true, ...entry.value } : { resolved: false };
   }
 }
 

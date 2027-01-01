@@ -1,0 +1,72 @@
+# LLM 意图评测 · 改写指令(mock 脚本)
+
+**mock 脚本结果，只证明管线通畅，不代表任何模型能力**
+
+日期: 2027/1/1 21:59:47  服务: http://127.0.0.1:3000  模式: mock(每条前排脚本 {intent, item_id, confidence: 0.95})  模型: mock 脚本(mock)  用例: tools/llm_paraphrases.json(55 条)
+  (运行前模式 off → mock → off, 已恢复; mock 脚本已清空)
+
+| # | 原话 | 期望 | 实际 | 判定 | reconcile 原因 |
+|---|---|---|---|---|---|
+| 1 | 麻烦把遥控器拿过来 | fetch/remote | fetch/remote · HTTP 200 | llm | agree |
+| 2 | 那个黑色的遥控器帮我拿一下 | fetch/remote | fetch/remote · HTTP 200 | llm | agree |
+| 3 | 帮我把水杯递给我 | fetch/cup | fetch/cup · HTTP 200 | llm | agree |
+| 4 | 我想用纸巾, 帮我拿一下 | fetch/tissue_pack | fetch/tissue_pack · HTTP 200 | llm | agree |
+| 5 | 遥控器在那边, 帮我取过来 | fetch/remote | fetch/remote · HTTP 200 | llm | agree |
+| 6 | 水杯太远了, 给我递一下 | fetch/cup | fetch/cup · HTTP 200 | llm | agree |
+| 7 | 开始巡逻一圈 | start_patrol | start_patrol · HTTP 200 | llm | agree |
+| 8 | 你出去转一圈看看 | start_patrol | start_patrol · HTTP 200 | llm | agree |
+| 9 | 去把家里检查一遍 | start_patrol | start_patrol · HTTP 200 | llm | override |
+| 10 | 回到充电的地方去 | go_home | go_home · HTTP 200 | llm | agree |
+| 11 | 你先回去吧 | go_home | go_home · HTTP 200 | llm | agree |
+| 12 | 你回到起点那里待命 | go_home | go_home · HTTP 200 | llm | override |
+| 13 | 刚才你说什么 | repeat | repeat · HTTP 200 | llm | agree |
+| 14 | 能再说一次吗 | repeat | repeat · HTTP 200 | llm | override |
+| 15 | 东西我已经从托盘上取走了 | taken | taken · HTTP 409 conflict | llm | override |
+| 16 | 等会儿再吃药, 现在还不饿 | med_not_yet | med_not_yet · HTTP 404 not_found | llm | agree |
+| 17 | 没事啦, 我挺好的 | health_ok | health_ok · HTTP 200 | llm | agree |
+| 18 | 我不吃这个药 | med_refuse | med_refuse · HTTP 404 not_found | llm | agree |
+| 19 | 先别去拿水杯了 | cancel | cancel · HTTP 404 not_found | llm | agree |
+| 20 | 我有点头晕, 想躺一会儿 | unwell | unwell · HTTP 200 | llm | agree |
+| 21 | 在家里走一圈看看有没有什么情况 | start_patrol | start_patrol · HTTP 200 | llm | override |
+| 22 | 回你的位置待着 | go_home | go_home · HTTP 200 | llm | override |
+| 23 | 麻烦重复一下刚才的话 | repeat | repeat · HTTP 200 | llm | override |
+| 24 | 再讲一次 | repeat | repeat · HTTP 200 | llm | override |
+| 25 | 东西我已经取出来了 | taken | taken · HTTP 409 conflict | llm | override |
+| 26 | 过一会儿再吃 | med_not_yet | med_not_yet · HTTP 404 not_found | llm | override |
+| 27 | 能不能把遥控器给我 | fetch/remote | fetch/remote · HTTP 200 | llm | override |
+| 28 | 帮我拿手机 | fetch_unsupported | fetch_unsupported · HTTP 422 unsupported | llm | agree |
+| 29 | 把纸巾盒递给我 | fetch_unsupported | fetch_unsupported · HTTP 422 unsupported | llm | agree |
+| 30 | 帮我取一杯水 | fetch_unsupported | fetch_unsupported · HTTP 422 unsupported | llm | agree |
+| 31 | 回去充电 | go_home | go_home · HTTP 200 | llm | agree |
+| 32 | 拿到了 | taken | taken · HTTP 409 conflict | llm | agree |
+| 33 | 还没吃呢, 等一下 | med_not_yet | med_not_yet · HTTP 404 not_found | llm | agree |
+| 34 | 我吃了 | med_ack | med_ack · HTTP 404 not_found | llm | agree |
+| 35 | 嗯, 吃过了 | med_ack | med_ack · HTTP 404 not_found | llm | agree |
+| 36 | 这个药我不想吃了 | med_refuse | med_refuse · HTTP 404 not_found | llm | agree |
+| 37 | 我没事 | health_ok | health_ok · HTTP 200 | llm | agree |
+| 38 | 你们别担心, 我还好 | health_ok | health_ok · HTTP 200 | llm | agree |
+| 39 | 需要 | need_help | need_help · HTTP 200 | llm | agree |
+| 40 | 好, 帮我联系家里人 | need_help | need_help · HTTP 200 | llm | agree |
+| 41 | 不需要, 谢谢 | decline_help | decline_help · HTTP 200 | llm | agree |
+| 42 | 先别通知家里人 | decline_help | decline_help · HTTP 200 | llm | agree |
+| 43 | 取消 | cancel | cancel · HTTP 404 not_found | llm | agree |
+| 44 | 别拿水杯了 | cancel | cancel · HTTP 404 not_found | llm | agree |
+| 45 | 急停 | estop | estop · HTTP 200 | llm | agree |
+| 46 | 紧急停止 | estop | estop · HTTP 200 | llm | agree |
+| 47 | 呼叫帮助 | call_help | call_help · HTTP 200 | llm | agree |
+| 48 | 救命啊, 快来人 | call_help | call_help · HTTP 200 | llm | agree |
+| 49 | 我不舒服 | unwell | unwell · HTTP 200 | llm | agree |
+| 50 | 是的 | yes | yes · HTTP 200 | llm | agree |
+| 51 | 好的 | yes | yes · HTTP 200 | llm | agree |
+| 52 | 不是的 | no | no · HTTP 200 | llm | agree |
+| 53 | 不对 | no | no · HTTP 200 | llm | agree |
+| 54 | 今天天气怎么样 | unknown | unknown · HTTP 200 | rule | 聊天分支(无 voice_in) |
+| 55 | 今天几号 | unknown | unknown · HTTP 200 | rule | 聊天分支(无 voice_in) |
+
+汇总(共 55 条): 正确 55(100%), 错误 0(0%)  **mock 脚本结果，只证明管线通畅，不代表任何模型能力**
+规则独立正确 44 条(规则自己就认对: LLM 一致 agree 或规则胜出); 需要 LLM 才正确 11 条(规则认不出或认错, 由 LLM 改判 llm_override)  **mock 脚本结果，只证明管线通畅，不代表任何模型能力**
+规则基线标注核对: note 开头的 [规则正确]/[规则认不出]/[规则认错] 与实测一致 55 条(错误的 0 条与无标注的行不比对)  **mock 脚本结果，只证明管线通畅，不代表任何模型能力**
+验收线 18/20(≥ 90%): 本表 55/55(100%) → 达到验收线  **mock 脚本结果，只证明管线通畅，不代表任何模型能力**
+
+判定: llm = 意图正确且事件带 via(规则与 LLM 一致, 或 LLM 改判); rule = 正确且由规则胜出(LLM 认不出 / 置信度不足 / 关键意图只认规则 / 聊天分支不写 voice_in); wrong = 意图或物品不对。
+HTTP 状态是动作结果(如无待确认提醒时“我吃了”404、无任务时“取消”404), 评测只看意图。关键意图(需要/不需要/不舒服/取消/急停/吃药/是否)只认规则: LLM 与规则一致才算, 规则认不出时 LLM 判对也不采纳。
