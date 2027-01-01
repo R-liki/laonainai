@@ -29,3 +29,6 @@ home_care_ws/log/
 .zcode/
 *.log
 .DS_Store
+
+# 完整打包产物(tools/package_release.sh)
+dist/
