@@ -47,7 +47,8 @@ export default function FamilyPage() {
     const timer = setInterval(() => void refresh(), 1000);
     let es: EventSource | null = null;
     try {
-      es = new EventSource(`${API}/events/stream`);
+      // 配置了访问令牌时 SSE 带不了请求头, 用查询参数带上(服务端只对 events/stream 认它)
+      es = new EventSource(`${API}/events/stream${localStorage.getItem("home_care_token") ? `?token=${encodeURIComponent(localStorage.getItem("home_care_token")!)}` : ""}`);
       es.onopen = () => setConnected(true);
       es.onerror = () => setConnected(false);
       es.onmessage = () => void refresh();
