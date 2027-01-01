@@ -54,5 +54,32 @@ curl -s $B/api/summary
 ```
 口播:"先问老人。说不需要,就不联系任何人;说需要,马上通知家属并呼叫 120;没回应,倒计时结束才联系。全程有记录,家属可以随时停止呼叫。机器人不前往,也不做诊断。"
 
+## 加演 · 老人大屏 / 登录 / 控制台 / LLM(每段 1 分钟内)
+
+```bash
+# 老人大屏: 打开 /screen, 机器人问什么, 屏幕上就只出现那一组大按钮(需要 / 不需要 / 我没事、是 / 不是、我吃了 / 还没吃、拿到了)
+#   点按钮 = 说话同等效力; 右上角 A− / A+ 放大整页字号
+open http://127.0.0.1:3000/screen
+# 控制台: /console 六个页签(总览 / 服药记录 / 任务历史 / 巡检报告 / 通知记录 / 演示控制台); 底部可切手动 / 实时时钟
+open http://127.0.0.1:3000/console
+# 口令登录(演示模式未配令牌, 只演示提示; 要演登录需在 .env 配 HOME_CARE_TOKEN_* 后重启)
+open http://127.0.0.1:3000/login
+```
+
+口播:"页面上的按钮和语音是同一条路: 老人在大屏上按"不需要", 引擎收到的与说"不需要"完全一样。配置了口令之后, 家属 / 护理 / 管理员看到的接口按角色放开, 称呼和联系方式加密存库。"
+
+```bash
+# LLM(默认关闭): 运行期切到 mock 演示"规则认不出的说法被 LLM 认出"; 没有真实密钥时只演示 mock, 真实模型需在 .env 配置后重启
+post llm '{"mode":"mock"}'
+post llm/mock '{"kind":"intent","response":"{\"intent\":\"start_patrol\",\"confidence\":0.95}"}'
+post voice '{"text":"去把家里检查一遍"}'          # 规则认不出 → LLM 改判普通意图 → 开始巡检
+get events?type=voice_in&limit=5                   # 事件带 via=llm_override / reconcile=override
+post voice '{"text":"不需要"}'                     # 关键意图: LLM 说什么都不算(没脚本 → 默认应答被否决)
+post llm '{"mode":"off"}'                          # 演完务必关掉
+```
+
+口播:"大模型只是可选的外挂: 默认不配、不开; 开了之后, 涉及要不要通知家属、要不要急停这类关键意图, 仍然只认规则。模型说错、超时、输出不合法, 都退回规则, 三幕照常。"
+
 ## 备用镜头
 急停:`post robot/estop '{"engaged":true}'`;抓取失败兜底:`post sim/fault '{"grasp_fail":2}'`。
+语音包(目标机):`ros2 topic pub -1 /home/voice/text std_msgs/msg/String "{data: 帮我拿遥控器}"`(文本注入, 等同 `post voice`);WAV:`ros2 topic pub -1 /home/voice/wav ...`见 `home_care_voice/README.md`。

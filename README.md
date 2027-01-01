@@ -11,12 +11,12 @@
 |---|---|---|
 | M0 | 基线落地（本仓库 + 本机 Gazebo 验收） | ✅ 完成：vitest 92/92，巡检 4/4，取物 3/3 |
 | M1 | 可动老人（官方 actor）+ 卧床老人 + 导航可视化 | ✅ 完成：巡检 2 圈 8/8，到位误差均值 3.0 cm |
-| M2 | 语音闭环（ASR / TTS / 唤醒） | 未开始 |
-| M3 | LLM 对话与意图（默认关闭，可插拔） | 未开始 |
-| M4 | 视觉升级（YOLO + ArUco 兜底） | 未开始 |
-| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | 🔶 紧急联系流程完成（场景测试 9/9）；BLE 接入 / 隐私加密未开始 |
-| M6 | 家属端 / 护理端网页 + 机器人屏幕 | 🔶 紧急联系页面完成（`/family`，浏览器实测 8/8）；其余页面未开始 |
-| M7 | 三幕联调 + 实测指标 + 答辩材料 | 未开始 |
+| M2 | 语音闭环（ASR / TTS / 唤醒） | 🔶 接口与假后端完成（`home_care_voice`，单测 63 项，WAV / 文本注入可驱动三幕）；sherpa-onnx 真模型、真麦克风**未运行（云端无 ROS）→ 识别率 / 唤醒率 / 时延待测** |
+| M3 | LLM 对话与意图（默认关闭，可插拔） | ✅ 完成单测与 mock 集成：调和规则、护栏、播报安全、抓取策略（单测 65 + HTTP 14）；mock 评测 55/55 只证明管线，**真实模型待测（未配密钥）** |
+| M4 | 视觉升级（YOLO + ArUco 兜底） | 🔶 骨架（接口 / 假检测器 / 几何 / 隐私策略 + `tools/set_camera_resolution.py`）；**未装 torch / ultralytics、无权重 → 检测准确率待测**（抓取仍走 ArUco + 固定位置预设） |
+| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | ✅ 紧急联系 9/9；`home_care_band`（标准 GATT + 假数据源，单测 124 项，**真手环未测**）；身份映射 AES-256-GCM 加密 + 家属 / 护理 / 管理员分级（40 项） |
+| M6 | 家属端 / 护理端网页 + 机器人屏幕 | ✅ `/family`、`/screen`（老人大屏）、`/login`、`/console`（6 页签）；Chromium 无头实测 8/8 与 14/14（含强制模式登录）；Firefox 版 `family_page_check.mjs` 在云端**未运行** |
+| M7 | 三幕联调 + 实测指标 + 答辩材料 | 🔶 指标采集脚本、答辩提纲、证据文件已就位；Gazebo 三幕 20 次连跑与真实语音时延**待测（云端无 Gazebo）** |
 
 基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（7×5 m 一室一厅、P0–P3 航点、Nav2、单臂 + 托盘 + 头部相机、可动老人 actor + 卧床老人模型、`elder_pose_sim` 真值位姿）。
 
@@ -36,14 +36,20 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 
 - `scripts/enter_laonainai.sh` 打开一个干净环境的交互终端。
 - 没有 apt ROS 的机器仍可用 RoboStack 方式：`bash tools/setup_ros_env.sh`（约 10 GB），再 `xvfb-run -a ros2 launch home_care_gazebo home_sim.launch.py`。
-- 首次启动后端自动建表。局域网访问请设置 `HOME_CARE_API_TOKEN`，请求带 `x-api-key`。`GET /` 返回全部接口清单。
+- 首次启动后端自动建表。`GET /` 返回全部接口清单。
+- **访问令牌与角色**：不配任何令牌 = 演示模式（匿名即管理员，只适合本机）。局域网访问请配置 `HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN`（旧的 `HOME_CARE_API_TOKEN` 等价管理员），请求头 `x-api-key`，页面在 `/login` 输入一次即可；`GET /api/whoami` 查当前角色。详见 [`docs/privacy.md`](docs/privacy.md)。
+- **LLM（默认关闭）**：`.env` 里同时配置 `HOME_CARE_LLM_BASE_URL / API_KEY / MODEL` 才启用（OpenAI 兼容接口）；不配置时语音全走规则意图，不发任何网络请求。关键意图（需要 / 不需要 / 呼叫 / 急停 / 取消…）只认规则，LLM 不能改判（`HOME_CARE_LLM_ALLOW_CRITICAL=1` 才可以，默认关）。
+- **身份加密**：称呼与家属联系方式用 AES-256-GCM 存库，密钥在 `HOME_CARE_IDENTITY_KEY` 或自动生成的 `.secrets/identity.key`（务必备份；丢失后称呼无法恢复，需重新填写）。
+- ROS 侧新包：`home_care_band`（手环：`source:=fake|bleak`）、`home_care_voice`（语音：未装 sherpa-onnx 时自动降级为文本注入）、`home_care_vision`（视觉骨架）。
 
 ## 常用接口（POST 一律 `Content-Type: application/json`）
 
 | 接口 | 说明 |
 |---|---|
 | `GET /api/state` | 总览（`?show_names=1` 才带称呼） |
-| `POST /api/voice {text}` | 模拟语音 |
+| `POST /api/voice {text}` | 模拟语音（LLM 开启时先做 LLM 意图调和，失败回退规则；认不出且开启陪伴对话时转聊天） |
+| `POST /api/chat {text}` · `GET/POST /api/llm` · `POST /api/llm/mock` | 陪伴对话（带护栏）；LLM 状态 / 切换 off·env·mock（管理员）；mock 脚本（管理员，测试用） |
+| `GET /api/whoami` · `GET /api/privacy` · `GET/PUT/DELETE /api/identity/:id` | 当前角色与能力；隐私说明；身份映射（管理员，加密存储） |
 | `POST /api/task {action}` | start_patrol / start_fetch / return_home / cancel / reset |
 | `POST /api/med/trigger {elder_id}` · `/api/med/ack {task_id, source}` | 吃药 |
 | `POST /api/health/ack {alert_id, source, then}` | `voice/screen/page` = 老人确认；`caregiver/family` = 处理完毕 |
@@ -51,6 +57,7 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 | `GET /api/emergency` · `POST /api/emergency/:id/ack {action, source}` | 紧急呼叫记录；家属 / 护理端 `cancel`（停止呼叫）或 `handled`（已处理） |
 | `GET /api/events/stream` | SSE 实时推送 alert / emergency_call / notification / say / task 事件 |
 | `GET /family` | 家属端页面：紧急横幅（拨打 120 / 停止呼叫 / 我已处理）、询问倒计时、老人手环、机器人屏幕镜像、演示控制台 |
+| `GET /screen` · `/login` · `/console` | 老人大屏（按情境的大按钮）；口令登录；护理 / 管理控制台（服药 / 任务 / 巡检 / 通知 / 演示） |
 | `POST /api/sim/band {mode}` · `/api/sim/fault` | 演示与故障注入 |
 | `GET /api/notifications` · `/api/alerts/:id` · `/api/summary` | 家属 / 护理端 |
 | `GET /api/patrol/reports/:id?format=md` · `/api/export/*.jsonl` | 导出 |
@@ -60,11 +67,17 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 ## 测试
 
 ```bash
-npx vitest run                                              # 引擎 + 随机压力（不需要服务）
+npx vitest run                                              # 引擎 + 随机压力 + 回声审计 + LLM 单测（不需要服务）
 HOME_CARE_URL=http://127.0.0.1:3000 npx vitest run          # 加上 HTTP/数据库（会清空数据）
+HOME_CARE_TEST_DATABASE_URL=postgresql://…5433/app_db npx vitest run tests/identity.test.ts tests/roles_http.test.ts   # 身份加密 / 角色(需第二个库)
+python3 -m pytest -q home_care_ws/src/*/test               # ROS 包纯逻辑单测（不需要 ROS）
 python3 tools/smoke_home_core.py --rounds 10                # 三幕连续批跑（会清空数据）
-python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 7 个场景（会清空数据）
+python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 9 项断言（会清空数据）
 node tools/family_page_check.mjs --out docs/evidence      # 家属端页面浏览器实测（Firefox + geckodriver；会清空数据并截图）
+node tools/family_page_check_ab.mjs --out docs/evidence   # 同上，agent-browser(Chromium)版: 没有 Firefox 的机器用
+node tools/pages_check_ab.mjs --out docs/evidence          # /screen /login /console 实测(Chromium; --secured 可加一台配令牌的服务测登录)
+node tools/llm_intent_eval.mjs [--mock] --out docs/evidence/llm_intent_eval_mock.txt   # 55 条改写指令评测(mock 只验证管线)
+python3 tools/collect_metrics.py --out docs/evidence/metrics_cloud.txt   # 采集运行中后端的实测指标(只读)
 python3 tools/check_home_geometry.py && python3 tools/arm_reachability.py
 python3 tools/export_layout.py --check
 python3 tools/gazebo_acceptance.py --laps 1 --fetches 3 --interrupts 1   # Gazebo 真值验收（需先 start_all）
@@ -74,4 +87,4 @@ python3 tools/gazebo_acceptance.py --laps 1 --fetches 3 --interrupts 1   # Gazeb
 
 ## 文档
 
-[项目计划](docs/项目计划.md) · [架构](docs/architecture.md) · [演示脚本](docs/demo_script.md) · [指标](docs/metrics.md) · [审查记录](docs/review_log.md) · [核验结论](docs/doc_issues.md) · [证据](docs/evidence/) · [来源](docs/CREDITS.md)
+[项目计划](docs/项目计划.md) · [架构](docs/architecture.md) · [演示脚本](docs/demo_script.md) · [指标](docs/metrics.md) · [隐私](docs/privacy.md) · [答辩提纲](docs/defense_outline.md) · [审查记录](docs/review_log.md) · [核验结论](docs/doc_issues.md) · [证据](docs/evidence/) · [来源](docs/CREDITS.md) · ROS 包说明见各包 `README.md`（[手环](home_care_ws/src/home_care_band/README.md) · [语音](home_care_ws/src/home_care_voice/README.md)）

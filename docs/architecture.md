@@ -18,7 +18,17 @@
 - **告警**:每位老人独立监测,按 `alert_id` 管理;`pending_confirm → confirmed / declined / escalated → handled / recovered / closed`(见下"紧急联系先问老人")。
 - **取物**:nav_p1 → arrive_check(门限 + IK 可抓性)→ detect → confirm → grasp → place_tray → stow → nav_p2 → handover。
 - **布局唯一真源**:`tools/home_layout.py` → 后端 JSON / world / 地图 / Nav2 足迹 / 机器人 URDF。
-- **数据**:业务表在 `public`,只存编号;称呼与家属映射在 `identity` schema。原始读数与事件流保留 24 h。
+- **数据**:业务表在 `public`,只存编号;称呼与家属联系方式在 `identity` schema,用 **AES-256-GCM** 加密(密钥 = `HOME_CARE_IDENTITY_KEY` 或 `.secrets/identity.key`;AAD 绑定行与字段;老库明文惰性迁移)。原始读数与事件流保留 24 h。
+- **鉴权 / 角色**(`src/server/api/roles.ts`、`dispatch.ts`):不配令牌 = 演示模式(匿名即 admin,与旧版一致);配了任意 `HOME_CARE_TOKEN_FAMILY / _CAREGIVER / _ADMIN`(旧 `HOME_CARE_API_TOKEN` 等价 admin)即强制模式:匿名 401、角色不够 403。家属 = 总览(含称呼)/ 通知 / 告警 / 家属动作;护理 = 另加原始读数 / 事件流 / 导出 / 服药计划;管理员 = 另加仿真 / reset / 参数 / 执行器 / LLM / 身份映射。`GET /api/whoami` 公开,回当前角色与能力。浏览器 `EventSource` 带不了请求头,只有 `events/stream` 认查询参数 `?token=`。
+
+## LLM 可插拔层(默认关闭,M3)
+
+- **位置**:纯函数在 `src/server/core/llm/`(`intent_llm.ts` 调和、`chat.ts` 对话护栏、`speech_safety.ts` 播报安全、`grasp_planner.ts` 抓取策略),IO 在 `src/server/llm/`(`config.ts` 读环境变量、`client.ts` OpenAI 兼容客户端 + mock、`service.ts` 单例)。引擎本身保持确定性:LLM 只在 HTTP 层异步调用,结果经 `handleVoicePlan / applyChat / setGraspStrategy` 交给引擎。
+- **开关**:`HOME_CARE_LLM_BASE_URL / API_KEY / MODEL` 三项齐全才启用(`HOME_CARE_LLM_MODE=off|env|mock`);不配 = 关闭,语音照常走规则 `parseIntent`,不发任何网络请求。代码与文档不含密钥。运行期 `POST /api/llm {mode}`(管理员)切换,`GET /api/llm` 看状态(不回显密钥)。
+- **调和规则**(`reconcileIntent`):LLM 不可用 / 输出不合法 → 规则;两者一致 → 采用;**规则认出的关键意图(需要 / 不需要 / 不舒服 / 呼叫 / 取消 / 急停 / 吃药 / 拒服 / 取走 / 巡检)规则说了算**;LLM 给出关键意图默认不采纳(显式 `HOME_CARE_LLM_ALLOW_CRITICAL=1` 且置信度 ≥ 0.9 才可以);普通意图:规则认不出时置信度 ≥ 0.7、规则有结论时 ≥ 0.85 才改判。引擎侧 `resolvePlan` 再核一遍(意图清单 / 一致标记 / allowCritical / 物品可拿),不合法退回规则并记 `llm_plan_rejected`。
+- **陪伴对话**(`POST /api/chat`,可单独关 `HOME_CARE_LLM_CHAT=0`):只在规则与 LLM 都认不出时触发;护栏:不诊断、不给剂量(命中换成固定文案),说症状 → `unwell`,要人帮忙 → `call_help`,提到 120 才带 120;回复逐句过播报安全(`checkSpeakable` / `sanitizeForSpeech`),不合格换兜底文案。决策与回复写 `llm_chat` 事件。
+- **抓取策略**:识别到物品后后台请求 LLM 给俯仰角 / 接近距离 / 提升高度 / 夹持 / 速度;`evaluateStrategy` 用在线 IK 复核(无碰撞且能放上托盘)才写入任务,否则用预设(`grasp_plan` 事件记 `llm_invalid_output / ik_… / llm_timeout`)。
+- **事件**:`voice_in` 在 LLM 开启时无论谁胜出都带 `via(rule|llm|llm_override)`、LLM 的意见与 `reconcile` 原因,便于回放与评测(`tools/llm_intent_eval.mjs`)。
 
 ## 外部执行器协议
 1. `POST /api/robot/mode {"mode":"external"}`
@@ -32,6 +42,9 @@
 | `arm_server` | 执行后端解出的关节角; 力控夹爪; 用**实际开度**判断是否夹住、是否滑落 |
 | `item_detector` | ArUco → 物体位姿(已知高度平面求交, 不用 PnP 深度); 图像只在内存, 不落盘 |
 | `elder_pose_sim` | 可动老人(Gazebo actor)的真值位姿: 按 `config/elder_path.json`(与 world 同源)做时间插值, 发布 `/home/sim/elder/<id>/pose` 与 TF `map → elder_<id>`; 供人体检测对照、手环运动状态、老人身边减速(P1) |
+| `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带设备编号 A01/A02 |
+| `home_care_voice`(M2) | `/home/voice/say` → TTS 播报;唤醒(按键 / sherpa-onnx KWS)→ 录音 → ASR(sherpa-onnx 流式 zipformer;未安装时降级为文本注入)→ 回声过滤 → `/home/voice/in` 或直接 `POST /api/voice`。半双工:播报中静音麦克风,看门狗防止永久静音。图像不涉及;模型体积见包内 `scripts/install_models.sh --list` |
+| `home_care_vision`(M4, 骨架) | 检测接口 `Detector` + 假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重);像素框 → 方位 / 距离的纯几何;隐私策略(图像不落盘、不带身份)。不做跌倒检测、不做人脸识别 |
 
 机械臂目前用**自带的碰撞检查 IK + 关节轨迹**, 没有用 MoveIt 2(环境里可装; 4 自由度臂用通用规划器收益不大)。
 
@@ -51,14 +64,21 @@ pending_confirm (helpPhase=ask, ackTimeoutS 15 s, 过半再问一次)
 escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理) ─ "标记已处理"/护理端 ack ──► handled
 ```
 
-- **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦)再判"需要";两位老人同时询问时语音回答判为 `ambiguous`, 只能按编号在屏幕 / 页面回答。
-- **回声防线**:机器人自己说的句子(`say`)不能被解析成关键意图(需要 / 不需要 / 我没事 / 呼叫帮助 / 取消 / 急停),播报文案按此改写并有单测。
+- **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦 / 不用了谢谢)再判"需要"(需要 / 通知家里人 / 我不行了 / 撑不住了);两位老人同时询问时语音回答判为 `ambiguous`, 只能按编号在屏幕 / 页面回答。
+- **回声防线**(三层):① 播报文案里不含指令词 —— `tests/speech_scan.test.ts` 静态审计源码里所有会播报的文案(含 `!ok` 时经 `withIntent` 播出的提示):整句(不足 6 字)与任意 2–5 字片段都不得命中任何意图;② 运行期闸门 —— `Engine.say` 对含指令片段的文案拒绝播报,只记 `say_blocked`(fuzz 测试断言正常运行不触发);③ `isEcho`:≥6 字且是 8 s 内(窗口按字数加长:8 s + 250 ms/字,上限 20 s)播报原文子串的输入按回声丢弃(`voice_echo_ignored`)。LLM 开启时回声检查先于 LLM 调用。
 - **呼叫记录**:表 `emergency_calls`(迁移 `0001_emergency_calls.sql`),状态 `triggered / cancelled / handled`;真实电话线路走 `EmergencyCallProvider` 接口,当前为模拟实现。页面上的"拨打 120"是 `tel:120` 链接,由手机浏览器发起。
 - **参数**(`PATCH /api/config`):`ackTimeoutS` 15 · `helpCountdownS` 10 · `helpReaskAfterDeclineS` 120 · `helpMaxReasks` 2 · `call120OnSilence` true。
 
-## 家属端页面
+## 页面(M6)
 
-`src/app/family/page.tsx`(路由 `/family`,纯客户端):`GET /api/state` 每 1 s 轮询兜底 + `GET /api/events/stream`(服务端每 0.8 s 读事件表)事件到达立即刷新,告警 → 横幅本机实测 ≤ 0.5 s。红色横幅 = 有 `triggered` 呼叫(拨打 120 / 停止呼叫 / 我已处理);琥珀色横幅 = 机器人正在询问(带拨号倒计时);老人卡片带"标记已处理";底部可折叠演示控制台(手环模式 / 老人回答)。局域网访问时口令填在页面右上角,存浏览器 localStorage。
+| 路由 | 给谁 | 内容 |
+|---|---|---|
+| `/family` | 家属 / 护理 | `src/app/family/page.tsx`:`GET /api/state` 每 1 s 轮询兜底 + `GET /api/events/stream`(服务端每 0.8 s 读事件表)事件到达立即刷新,告警 → 横幅本机实测 ≤ 0.5 s。红色横幅 = 有 `triggered` 呼叫(拨打 120 / 停止呼叫 / 我已处理);琥珀色横幅 = 机器人正在询问(带拨号倒计时);老人卡片带"标记已处理";底部可折叠演示控制台(手环模式 / 老人回答)。局域网访问时口令填在页面右上角,存浏览器 localStorage |
+| `/screen` | 老人(机器人头部屏幕镜像) | 深色高对比大字;按情境出现的大按钮:健康询问(需要 / 不需要 / 我没事)、取物确认(是 / 不是)、托盘取走、服药(我吃了 / 我不吃 / 还没吃)、再说一遍、急停。按钮打到与语音同等效力的接口;页面不判断何时问 / 何时升级 |
+| `/login` | 家属 / 护理 | 输入访问令牌,经 `GET /api/whoami` 验证后存 localStorage;演示模式只提示;登录后回 `next` 指定的站内页 |
+| `/console` | 家属 / 护理 / 管理 | 分标签:告警与处理记录、紧急呼叫记录、通知、服药记录、任务、巡检报告、手环模式与故障注入、LLM 状态、身份映射(管理员)、导出 |
+
+共用库 `src/app/lib`:`api()`(同源 `/api`,非 GET 一律 JSON,带 HTTP status)、`useLive`(SSE + 轮询,401/403 → `denied` 引导去登录)、`useFontScale`(A−/A+ 整页缩放 1.0–1.6,存 localStorage)、`Nav`。业务表只存编号,称呼只在 `?show_names=1` 且角色 ≥ 家属时附带。
 
 ## 仿真场景里的人
 | 老人 | 实现 | 碰撞 / 导航 |

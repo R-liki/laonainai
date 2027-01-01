@@ -68,3 +68,24 @@
 | 告警产生 → 页面横幅出现 | ≤ 1 s | 5 次: **34–484 ms**(SSE 每 0.8 s 读事件表 + 页面每 1 s 轮询兜底; 同机测量, 不含广域网) | `family_page_vm.txt` |
 
 说明: 后端场景用时延按仿真时钟计, 真实语音出声时延待 M2 语音闭环后实测; "拨打 120"在仿真里是一条 `emergency_calls` 记录 + 页面 `tel:120` 链接, 不接真实线路。
+
+## 云端沙箱复测(M2–M7, 2027-01-01; 后端仿真执行器, 无 Gazebo)
+
+环境: z.ai 云端 Linux 沙箱(无 ROS 2 / Gazebo / 麦克风 / 蓝牙 / GPU) · 内嵌 PostgreSQL · Chromium 无头(agent-browser)。证据文件带 `_cloud` / `_ab` 后缀; **全部为后端仿真执行器结果, 不是 Gazebo 真值, 更不是实机**。
+
+| 指标 | 验收线 | 云端实测 | 证据 |
+|---|---|---|---|
+| 自动化测试(引擎 + 随机压力 + 回声审计 + LLM 单测 + HTTP/数据库 + 身份/角色) | 全部通过 | vitest **253/253**(8 个文件; 不配服务与测试库时 211 通过 + 42 跳过); tsc 0 报错、eslint 0、`next build` 成功 | `vitest_cloud.txt` `build_cloud.txt` |
+| ROS 包纯逻辑单测 | 通过 | pytest **195/195**(home_care_band 124 · home_care_voice 63 · 其余为 bridge / gazebo 既有用例); 不需要 ROS | — |
+| 三幕冒烟 10 轮(后端仿真) | 10/10 | **10/10**, 用时 16 s | `smoke_10_rounds_cloud.txt` |
+| 紧急联系场景 | 9 项断言 | **9/9**("不需要"零通知零呼叫、沉默 15 + 10 s、24 h 正常数据误拨 0 次) | `emergency_scenarios_cloud.txt` |
+| 家属端页面(Chromium 159 无头) | 8 项 | **8/8**; 告警 → 横幅最大 **308 ms**(同机测量) | `family_page_ab.txt` `shot_ab_family_*.png` |
+| 老人大屏 / 登录 / 控制台(Chromium 无头) | — | **14/14**: 大字缩放(根字号 16 → 18 px)、急停、健康询问按"不需要"、取物确认到"拿到了"、服药按"我吃了"、6 页签切换、演示模式提示、未登录 → 请先登录、错口令 → 口令无效、家属口令落地 /screen 且称呼可见、家属 403 / 管理员 200 | `pages_ab.txt` `shot_ab_screen_*.png` `shot_ab_console_*.png` `shot_ab_login_*.png` |
+| 改写指令意图评测(55 条) | ≥ 90% | mock **55/55**(只证明评测管线; 规则单独正确 44/55); **真实模型待测**(未配密钥, `llm_intent_eval.txt`) | `llm_intent_eval_mock.txt` `llm_intent_eval.txt` |
+| 播报文案回声风险 | 0 条 | 静态审计 **0 条违规**; 随机压力 150 种子 × 1500 步 `say_blocked` **0 次** | `vitest_cloud.txt` |
+| 运行中后端指标(仿真执行器一轮) | — | 巡检到点 **4/4**、取物送达 **1/1**、告警 2(确认 1 / 升级 1)、急停响应最大 0 ms(仿真时钟); 到位误差为仿真注入值, 无意义 | `metrics_cloud.txt` |
+| 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | 全部通过 | `geometry_cloud.txt` |
+| 固定指令识别率(10 条) | ≥ 9/10 | 规则解析 **10/10** 命中预期意图; **ASR 识别率待测**(无模型) | `home_care_voice/config/fixed_commands.txt` |
+| 真机 BLE 手环 / 真麦克风唤醒率 / 语音时延 / 物品与人体检测准确率 / Gazebo 三幕 20 次连跑 | — | **待测**(云端无相关设备与软件) | — |
+
+说明: 页面时延为同机无头浏览器测量, 不含广域网与触屏; "拨打 120"在仿真里是一条 `emergency_calls` 记录 + `tel:120` 链接, 不接真实线路。
