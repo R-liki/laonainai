@@ -23,8 +23,11 @@ FURNITURE = [
     {"id": "nightstand", "name": "床头柜", "box": [5.225, 5.675, 4.40, 4.80], "height": 0.55, "color": "0.55 0.40 0.28 1"},
     {"id": "bookshelf", "name": "书架(背景)", "box": [5.40, 6.60, 0.02, 0.30], "height": 1.20, "color": "0.50 0.38 0.25 1"},
     {"id": "sideboard", "name": "餐边柜(背景)", "box": [3.50, 4.30, 0.02, 0.40], "height": 0.80, "color": "0.50 0.38 0.25 1"},
+    # 厨房 / 餐厅一角: 只做视觉背景, 不设航点, 不开放导航(见 check_home_geometry 的"背景件离路线"校验)
+    {"id": "kitchen_counter", "name": "厨房台面(背景)", "box": [0.00, 0.60, 1.60, 3.40], "height": 0.90, "color": "0.82 0.82 0.80 1"},
+    {"id": "dining_table", "name": "餐桌(背景)", "box": [0.15, 0.95, 4.15, 4.85], "height": 0.75, "color": "0.70 0.55 0.35 1"},
 ]
-DECOR_IDS = ["bookshelf", "sideboard"]
+DECOR_IDS = ["bookshelf", "sideboard", "kitchen_counter", "dining_table"]
 
 # 老人(只放编号,姓名单独存 identity schema)。
 #   visual = "actor_walk"  : Gazebo 官方骨骼动画 actor, 按 ACTORS 里的航点轨迹走动(无碰撞体, 不进地图/代价地图)

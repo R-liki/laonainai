@@ -40,6 +40,9 @@ def setup(context):
     # 可动老人(actor)的真值位姿: 按与 world 同源的航点表插值, 发布 /home/sim/elder/<id>/pose 和 TF
     if LaunchConfiguration("elder_pose").perform(context) == "true":
         actions.append(Node(package="home_care_gazebo", executable="elder_pose_sim", parameters=[sim], output="screen"))
+    # 可视化界面: 地图 / 代价地图 / 路径 / 雷达 / 相机画面 / 老人真值位姿
+    if LaunchConfiguration("rviz").perform(context) == "true":
+        actions.append(Node(package="rviz2", executable="rviz2", arguments=["-d", os.path.join(pkg, "rviz", "home.rviz")], parameters=[sim], output="screen"))
     if body == "single_arm":
         actions += [
             TimerAction(period=4.0, actions=[Node(package="controller_manager", executable="spawner", output="screen",
@@ -58,6 +61,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("body_type", default_value="single_arm", choices=["base_only", "single_arm"]),
         DeclareLaunchArgument("gui", default_value="false"),
+        DeclareLaunchArgument("rviz", default_value="false"),
         DeclareLaunchArgument("bridge", default_value="true"),
         DeclareLaunchArgument("api_base", default_value="http://127.0.0.1:3000"),
         DeclareLaunchArgument("elder_pose", default_value="true"),

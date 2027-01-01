@@ -2,12 +2,14 @@
 # 一键启动：数据库 → 后端 → Gazebo(headless) + Nav2 + bridge → 后端切到 external 执行器。
 #   bash scripts/start_all.sh                 # headless
 #   GUI=true bash scripts/start_all.sh        # 需要看 Gazebo 画面
+#   RVIZ=true bash scripts/start_all.sh       # 打开 RViz (地图 / 代价地图 / 路径 / 相机画面 / 老人真值位姿)
 #   BUILD=true bash scripts/start_all.sh      # 重新 colcon build
 # 日志在 logs/；每个服务用 setsid 单独进程组启动，stop_all.sh 按进程组整体停止，不会留孤儿进程。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 GUI="${GUI:-false}"
+RVIZ="${RVIZ:-false}"
 API="${HOME_CARE_URL:-http://127.0.0.1:3000}"
 mkdir -p logs
 
@@ -39,8 +41,8 @@ echo $! > logs/server.pid
 for _ in $(seq 1 90); do curl -sf "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
 curl -sf "$API/api/health" > /dev/null || { echo "后端启动失败，见 logs/server.log" >&2; exit 1; }
 
-echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI) ..."
-setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" api_base:="$API" > logs/gazebo.log 2>&1 &
+echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI rviz=$RVIZ) ..."
+setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" > logs/gazebo.log 2>&1 &
 echo $! > logs/gazebo.pid
 
 echo "[4/4] 等待节点就绪后把后端切到 external 执行器 ..."
