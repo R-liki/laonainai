@@ -14,8 +14,8 @@
 | M2 | 语音闭环（ASR / TTS / 唤醒） | 未开始 |
 | M3 | LLM 对话与意图（默认关闭，可插拔） | 未开始 |
 | M4 | 视觉升级（YOLO + ArUco 兜底） | 未开始 |
-| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | 未开始 |
-| M6 | 家属端 / 护理端网页 + 机器人屏幕 | 未开始 |
+| M5 | 手环接入层 + **紧急联系先问老人** + 隐私 | 🔶 紧急联系流程完成（场景测试 9/9）；BLE 接入 / 隐私加密未开始 |
+| M6 | 家属端 / 护理端网页 + 机器人屏幕 | 🔶 紧急联系页面完成（`/family`，浏览器实测 8/8）；其余页面未开始 |
 | M7 | 三幕联调 + 实测指标 + 答辩材料 | 未开始 |
 
 基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（7×5 m 一室一厅、P0–P3 航点、Nav2、单臂 + 托盘 + 头部相机、可动老人 actor + 卧床老人模型、`elder_pose_sim` 真值位姿）。
@@ -47,6 +47,10 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 | `POST /api/task {action}` | start_patrol / start_fetch / return_home / cancel / reset |
 | `POST /api/med/trigger {elder_id}` · `/api/med/ack {task_id, source}` | 吃药 |
 | `POST /api/health/ack {alert_id, source, then}` | `voice/screen/page` = 老人确认；`caregiver/family` = 处理完毕 |
+| `POST /api/health/respond {alert_id, answer, source}` | 老人对"要不要给家里人打电话 / 打 120"的回答：`need_help` / `decline_help` / `ok`（屏幕或页面按钮，与语音同等效力） |
+| `GET /api/emergency` · `POST /api/emergency/:id/ack {action, source}` | 紧急呼叫记录；家属 / 护理端 `cancel`（停止呼叫）或 `handled`（已处理） |
+| `GET /api/events/stream` | SSE 实时推送 alert / emergency_call / notification / say / task 事件 |
+| `GET /family` | 家属端页面：紧急横幅（拨打 120 / 停止呼叫 / 我已处理）、询问倒计时、老人手环、机器人屏幕镜像、演示控制台 |
 | `POST /api/sim/band {mode}` · `/api/sim/fault` | 演示与故障注入 |
 | `GET /api/notifications` · `/api/alerts/:id` · `/api/summary` | 家属 / 护理端 |
 | `GET /api/patrol/reports/:id?format=md` · `/api/export/*.jsonl` | 导出 |
@@ -59,6 +63,8 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 npx vitest run                                              # 引擎 + 随机压力（不需要服务）
 HOME_CARE_URL=http://127.0.0.1:3000 npx vitest run          # 加上 HTTP/数据库（会清空数据）
 python3 tools/smoke_home_core.py --rounds 10                # 三幕连续批跑（会清空数据）
+python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 7 个场景（会清空数据）
+node tools/family_page_check.mjs --out docs/evidence      # 家属端页面浏览器实测（Firefox + geckodriver；会清空数据并截图）
 python3 tools/check_home_geometry.py && python3 tools/arm_reachability.py
 python3 tools/export_layout.py --check
 python3 tools/gazebo_acceptance.py --laps 1 --fetches 3 --interrupts 1   # Gazebo 真值验收（需先 start_all）
