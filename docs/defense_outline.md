@@ -27,12 +27,12 @@
 |---|---|---|
 | M0 基线落地 | 完成 | 引擎 + 数据库 + ROS 2 侧桥与 Gazebo 场景跑通；数字见 §5 |
 | M1 场景真实化 | 验收通过 | 可动老人（官方 actor）+ 卧床老人模型；巡检 2 圈 8/8（docs/evidence/gazebo_patrol2_m1_vm.txt） |
-| M2 语音闭环 | 未开始 | 演示用接口注入文本（`POST /api/voice`）；`home_care_voice` 只在 docs/architecture.md"ROS 节点"里有设计描述，不声称有麦克风链路 |
-| M3 LLM 对话与意图 | 看板写"未开始" | 代码里是可插拔、默认关闭（§3.4）；真实模型的验收没做（§5.6），不说"模型已验证" |
-| M4 视觉升级 | 未开始 | 识别用 ArUco（docs/architecture.md"ROS 节点"）；`home_care_vision` 只是骨架（假检测器 + YOLO 占位，仓库不含权重，同上），不说 YOLO |
-| M5 手环接入 + 紧急联系 + 隐私 | 紧急联系流程完成 | 先问老人的状态机与接口已实现（§3.3）；BLE 接入未开始（看板）；身份加密与角色分级看板仍标未开始，但实现见 docs/privacy.md、docs/architecture.md，测试通过数待补证据（§5.6） |
-| M6 家属端 / 护理端网页 | 紧急联系页面完成；其余页面未开始 | `/family` 有浏览器实测记录（§5.4）；docs/architecture.md"页面(M6)"另列 `/screen`、`/login`、`/console`，云端 Chromium 实测 7/8、1 项未通过（§5.6），未通过的页面不现场承诺 |
-| M7 联调 + 指标 + 答辩材料 | 未开始 | 本提纲属于 M7；连续 20 次三幕还没跑（§5.6） |
+| M2 语音闭环 | 接口与假后端完成；真模型待测 | 演示用接口注入文本（`POST /api/voice`）或 `ros2 topic pub /home/voice/text`；`home_care_voice` 有唤醒 / ASR / TTS 接口与假后端（单测 63 项），**没在真麦克风 + 真模型上跑过**：识别率、唤醒率、时延都说"待测" |
+| M3 LLM 对话与意图 | 完成单测与 mock 集成；真实模型待测 | 可插拔、默认关闭（§3.4）；55 条改写指令的 mock 评测只证明管线（§5.5），真实模型没配密钥没测（§5.6），不说"模型已验证" |
+| M4 视觉升级 | 骨架完成；检测准确率待测 | 识别用 ArUco（docs/architecture.md"ROS 节点"）；`home_care_vision` 只是骨架（检测接口 + 假检测器 + YOLO 占位，仓库不含权重），检测准确率"待测"，不说 YOLO 已跑通 |
+| M5 手环接入 + 紧急联系 + 隐私 | 后端与接入层完成；真手环待测 | 先问老人的状态机与接口已实现（§3.3）；`home_care_band` 有标准 GATT 适配器与假数据源，**真手环没测**；身份映射 AES-256-GCM 加密 + 角色分级见 docs/privacy.md，40 项测试通过（§5.5） |
+| M6 家属端 / 护理端网页 | 四个页面完成 | `/family` 有两份浏览器实测记录（§5.4）；`/screen`、`/login`、`/console` 云端 Chromium 实测 14/14，含配置令牌后的登录与角色放行（§5.5）；真机触屏体验待测 |
+| M7 联调 + 指标 + 答辩材料 | 工具与材料就位；Gazebo 连跑待测 | 本提纲与 `tools/collect_metrics.py` 属于 M7；后端仿真三幕冒烟 10/10，连续 20 次 Gazebo 三幕还没跑（§5.6） |
 
 **开场可能的提问**
 - 这是医疗设备吗？不是，只提醒、确认、通知（README.md 首页声明）。
@@ -62,9 +62,9 @@
 | 落库 | `src/server/store.ts` | 事务 + 行锁；状态与事件落 PostgreSQL、JSONL | docs/architecture.md |
 | 引擎 | `src/server/core` | 健康状态机 / 调度 / 取物 / 吃药 / 巡检 / 导航 / IK，无 IO | docs/architecture.md |
 | 执行器 | 仿真执行器（默认）；外部执行器 bridge ⇄ Nav2、arm_server ⇄ ros2_control、item_detector ⇄ 头部相机 | 把 `robot.action` 变成动作并回报结果 | docs/architecture.md |
-| 页面 | `src/app/family/page.tsx`（`/family`，纯客户端）；另有 `/screen`、`/login`、`/console` | SSE 事件到达立即刷新 + `GET /api/state` 每 1 s 轮询兜底（参数）；浏览器实测记录目前只有 `/family` | docs/architecture.md"页面(M6)"；docs/evidence/family_page_vm.txt |
+| 页面 | `src/app/family/page.tsx`（`/family`，纯客户端）；另有 `/screen`、`/login`、`/console` | SSE 事件到达立即刷新 + `GET /api/state` 每 1 s 轮询兜底（参数）；浏览器实测：`/family` 两份记录，其余三页云端 Chromium 14/14（§5.2、§5.4） | docs/architecture.md"页面(M6)"；docs/evidence/family_page_vm.txt |
 | ROS 2 包 | `home_care_bridge`（bridge / arm_server / item_detector）、`home_care_gazebo`（户型、Nav2、头部相机、`elder_pose_sim`） | 导航、机械臂、物品位姿、真值位姿 | README.md"基线已具备" |
-| 设计中的包 | `home_care_voice`（M2）、`home_care_band`（M5）、`home_care_vision`（M4，骨架） | 看板写未开始；docs/architecture.md"ROS 节点"已有设计描述，答辩时说"进行中 / 接口已留" | docs/项目计划.md §6 决策 3、§0 看板；docs/architecture.md"ROS 节点" |
+| 新增的包 | `home_care_voice`（M2）、`home_care_band`（M5）、`home_care_vision`（M4，骨架） | 纯逻辑单测通过（§5.2），但都没在真实 ROS 2 / 真麦克风 / 真手环 / 真模型上跑过；答辩时说"接口与假后端已验证，真机待测" | docs/architecture.md"ROS 节点"；各包 README 3、§0 看板；docs/architecture.md"ROS 节点" |
 
 **运行要点（参数，非实测；docs/architecture.md）**
 - 时间：引擎按 0.5 s 步进；实时模式由 `instrumentation.ts` 驱动，手动模式由 `/api/sim/step` 驱动（测试用）。
@@ -155,6 +155,13 @@
 | 自动化测试 | vitest 253/253：8 个测试文件全部通过（tests/ 目录现为 8 个文件，含身份 / 角色 / LLM / 播报审计；文件里没有逐文件计数） | docs/evidence/vitest_cloud.txt |
 | 三幕冒烟 10 轮 | 10/10；用时 16 s；停车延迟最大 0 ms；巡检一圈 87–89.5 s（仿真时间） | docs/evidence/smoke_10_rounds_cloud.txt |
 | 紧急联系场景 | 9/9 项断言通过 | docs/evidence/emergency_scenarios_cloud.txt |
+| ROS 包纯逻辑单测（不需要 ROS） | pytest 251/251（band 124、voice 63、vision 56、gazebo / bridge 既有 8） | docs/evidence/pytest_ros_cloud.txt |
+| 假手环 → 真实后端链路（`/api/bracelet/ingest`） | 8 项全过：正常读数、未佩戴、低电量通知、urgent 告警、恢复、停报 11 s 后按离线 | docs/evidence/fake_band_cloud.txt |
+| 身份加密 / 角色分级 | 两个测试文件 40 项全部通过（需第二个测试库） | docs/evidence/identity_roles_cloud.txt |
+| `/screen` `/login` `/console`（Chromium 无头，含配置令牌的登录） | 14/14；根字号 16 → 18 px（A+）；家属令牌落地 /screen 且称呼可见；家属 403 / 管理员 200 | docs/evidence/pages_ab.txt |
+| LLM 改写指令评测（mock 脚本） | 55/55；规则单独正确 44/55；**只证明评测管线，不代表模型能力**；真实模型待测 | docs/evidence/llm_intent_eval_mock.txt |
+| 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | docs/evidence/geometry_cloud.txt |
+| 运行中后端采集（仿真执行器一轮） | 巡检到点 4/4、取物送达 1/1、急停响应最大 0 ms（仿真时钟）；到位误差为仿真注入值 | docs/evidence/metrics_cloud.txt |
 
 ### 5.3 Gazebo 仿真真值（本机，非实机）
 
@@ -193,16 +200,15 @@
 
 | 待测项 | 目标 / 现状 | 出处 |
 |---|---|---|
-| 固定指令识别成功率 | 目标 ≥ 9/10；M2 未开始 | docs/项目计划.md §10 |
+| 固定指令识别成功率 | 目标 ≥ 9/10；10 条固定指令规则解析 10/10 命中预期意图（`home_care_voice/config/fixed_commands.txt` 注释），**ASR 识别率未测**（无模型） | docs/项目计划.md §10；docs/metrics.md 云端一节 |
 | 唤醒词 10 次实测 | M2 验收项，未开始 | docs/项目计划.md §8 M2 |
-| 人体检测准确率 / 物品检测准确率 | M4 固定帧集，未开始 | docs/项目计划.md §10、§8 M4 |
-| 连续 20 次三幕完整成功次数 | M7 批跑，未开始 | docs/项目计划.md §10、§8 M7 |
+| 人体检测准确率 / 物品检测准确率 | M4 固定帧集未建；骨架里只有假检测器 | docs/项目计划.md §10、§8 M4；docs/architecture.md"ROS 节点" |
+| 连续 20 次三幕完整成功次数 | M7 批跑未做；云端只有后端仿真冒烟 10/10（docs/evidence/smoke_10_rounds_cloud.txt） | docs/项目计划.md §10、§8 M7 |
 | Gazebo：航点 3 圈 / 10 圈、语音取物 10 轮、异常中断 5 轮、主链路 10 轮、slam_toolbox 建图 | 均写"待测" | docs/metrics.md 指标表 |
-| 真实语音出声时延 | 等 M2 语音闭环后实测 | docs/metrics.md M5 说明 |
+| 真实语音出声时延 / 唤醒词 10 次实测 / 真手环 BLE | 语音包与手环包只有假后端单测；真麦克风、真模型、真手环都没测 | docs/metrics.md 云端一节；home_care_ws/src/home_care_voice/README.md；home_care_band/README.md |
 | LLM 真实模型：20 条改写指令 ≥ 18/20 | 未测；现有记录只有 mock 脚本 55 条，文件自注"只证明管线通畅，不代表任何模型能力"；云端评测文件自注"待测：LLM 未开启" | docs/项目计划.md §8 M3；docs/evidence/llm_intent_eval_mock.txt；docs/evidence/llm_intent_eval.txt |
-| 身份加密 / 角色分级的逐项通过数 | 云端 vitest 总计 253/253 里包含这些测试文件，但没有逐文件的留档通过数（docs/privacy.md §9 写 identity.test.ts 20 个用例、roles_http.test.ts 20 个用例），细分待补 | docs/evidence/vitest_cloud.txt；docs/privacy.md §9 |
-| M6 其余页面 | 云端 Chromium 实测 7/8：S5"服药提醒 → 按我吃了"一项未通过，待修后复测 | docs/evidence/pages_ab.txt |
-| 云端沙箱采集 | `tools/collect_metrics.py` 只读取 `/api/metrics` 等接口；没跑过场景时各字段是"待测"（无样本），待跑一轮场景后再出 `docs/evidence/metrics_cloud.txt` | src/server/api/queries.ts `metrics()` |
+| Firefox 版家属端页面脚本 | 云端无 geckodriver，`tools/family_page_check.mjs` 未运行（Chromium 版 8/8 已测） | docs/evidence/family_page_ab.txt |
+| Gazebo 真值下的新改动（回声防线改写后的播报、LLM 抓取策略、手环外部数据源） | 云端无 Gazebo，未复测；已有的 Gazebo 数字都是改动前在本机虚拟机测的 | docs/metrics.md |
 
 ## 6. 限制与边界
 

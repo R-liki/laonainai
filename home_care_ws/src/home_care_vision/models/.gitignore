@@ -1,0 +1,4 @@
+# 模型目录只放下载的权重(单个几 MB 到几十 MB), 一律不入库。
+# 下载脚本: scripts/install_vision_models.sh(默认只打印, --download <资产名> 才真下载)
+*
+!.gitignore

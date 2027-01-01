@@ -44,7 +44,7 @@
 | `elder_pose_sim` | 可动老人(Gazebo actor)的真值位姿: 按 `config/elder_path.json`(与 world 同源)做时间插值, 发布 `/home/sim/elder/<id>/pose` 与 TF `map → elder_<id>`; 供人体检测对照、手环运动状态、老人身边减速(P1) |
 | `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带设备编号 A01/A02 |
 | `home_care_voice`(M2) | `/home/voice/say` → TTS 播报;唤醒(按键 / sherpa-onnx KWS)→ 录音 → ASR(sherpa-onnx 流式 zipformer;未安装时降级为文本注入)→ 回声过滤 → `/home/voice/in` 或直接 `POST /api/voice`。半双工:播报中静音麦克风,看门狗防止永久静音。图像不涉及;模型体积见包内 `scripts/install_models.sh --list` |
-| `home_care_vision`(M4, 骨架) | 检测接口 `Detector` + 假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重);像素框 → 方位 / 距离的纯几何;隐私策略(图像不落盘、不带身份)。不做跌倒检测、不做人脸识别 |
+| `home_care_vision`(M4, 骨架, 未在 ROS 里运行) | 检测接口 `Detector` + 剧本假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重与 torch);像素框 + 内参 → 方位 / 距离的纯几何(平面假设, 精度待测);隐私策略 `ImagePolicy`(图像不落盘、人体记录匿名)。默认只发自有话题 `/home/detect/vision/items` 与 `/home/detect/vision/persons`;往 bridge 消费的 `/home/detect/item_pose` 发布默认关闭(`publish_item_pose`, 开启需 TF 与 yaw, 且与 ArUco 节点互斥)。不做跌倒检测、不做人脸识别 |
 
 机械臂目前用**自带的碰撞检查 IK + 关节轨迹**, 没有用 MoveIt 2(环境里可装; 4 自由度臂用通用规划器收益不大)。
 

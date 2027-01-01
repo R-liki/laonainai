@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>home_care_vision</name>
+  <version>1.0.0</version>
+  <description>颐护智伴: 视觉接口与占位(检测器抽象 / 假检测器 / YOLO 占位 / 地面几何 / 隐私策略 / 节点)。图像不落盘、不识别人脸、不做跌倒检测。</description>
+  <maintainer email="team@example.com">home-care</maintainer>
+  <license>Apache-2.0</license>
+
+  <!-- 只有 vision_node.py 需要 ROS 2; 其余模块(detector / geometry / privacy / messages)是纯 Python, 可脱离 ROS 单测 -->
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <!-- 可选, 不作为硬依赖: ultralytics(pip, 会带上 torch)与模型权重, 见 scripts/install_vision_models.sh 与 README -->
+  <test_depend>python3-pytest</test_depend>
+
+  <export><build_type>ament_python</build_type></export>
+</package>
