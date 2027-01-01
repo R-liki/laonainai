@@ -20,3 +20,20 @@
 自动化测试合计 92 项(引擎 83 + HTTP/数据库 8 + 随机压力 1), 另有识别几何 2 项(pytest)。运行中的指标可查 `GET /api/metrics`,无样本时返回"待测"。
 
 样本量还很小(取物不足 10 次), 写进材料前请用 `gazebo_acceptance.py` 补足轮数。
+
+## 本机复测(laonainai, 2027-01-01)
+
+环境: Ubuntu 22.04 虚拟机(VMware, 12 vCPU, 7.7 GB, 无 GPU, 软件渲染) · ROS 2 Humble(apt) · Gazebo Classic 11.10.2 · headless `gzserver`。
+上表 "Gazebo" 列来自另一台 RoboStack 机器; 下面是**本机实测**, 证据文件带 `_vm` 后缀。
+
+| 指标 | 验收线 | 本机实测 | 证据 |
+|---|---|---|---|
+| 自动化测试 | 全部通过 | vitest **92/92**(引擎 83 + HTTP/数据库 8 + 随机压力 1); pytest 2/2 | `vitest_vm.txt` |
+| 三幕冒烟 10 轮(后端仿真) | 10/10 | **10/10**, 用时 19 s | `smoke_10_rounds_vm.txt` |
+| 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | 全部通过(含新增的老人轨迹、床模型校验) | `geometry_check_vm.txt` `arm_reachability_vm.txt` |
+| 巡检 1 圈 | 100% 到达 | **4/4 到达**, **180 s/圈**(另一台机器 117 s, 虚拟机较慢) | `gazebo_acceptance_vm.txt` |
+| 到位误差(真值) | 平均 ≤ 0.15 m | 平均 **3.0 cm**, 最大 5.5 cm(P0); P1/P2/P3 = 1.7 / 2.7 / 2.2 cm | `gazebo_acceptance_vm.txt` |
+| 语音取物 / 抓放 | ≥ 8/10 | **3/3 成功**(遥控器; 84 / 90 / 109 s; 第 3 次重试 1 次后成功); 抓取时 P1 真值误差 1.7 / 3.3 / 3.4 cm | `gazebo_acceptance_vm.txt` |
+| 异常中断 | ≤ 1 s 停车收臂 | 告警后 **0.21 s** 停稳(真值), 恢复后完成递送 | `gazebo_acceptance_vm.txt` |
+
+说明: 全部为 Gazebo Classic 11 仿真真值, 非实机; 样本量小(1 圈 / 3 次取物 / 1 次打断), 不代表统计意义上的成功率。
