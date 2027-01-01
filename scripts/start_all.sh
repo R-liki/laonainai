@@ -4,6 +4,8 @@
 #   GUI=true bash scripts/start_all.sh        # 需要看 Gazebo 画面
 #   RVIZ=true bash scripts/start_all.sh       # 打开 RViz (地图 / 代价地图 / 路径 / 相机画面 / 老人真值位姿)
 #   BUILD=true bash scripts/start_all.sh      # 重新 colcon build
+#   FULL=true bash scripts/start_all.sh       # 一键全栈: 再带上手环数据源(假数据)与语音节点(文本注入 + 假 TTS), 见 home_care_ws/src/home_care_bringup/README.md
+#   FULL=true BAND_SOURCE=bleak BAND_ADDRESS=XX:XX:XX:XX:XX:XX bash scripts/start_all.sh   # 全栈 + 真手环
 # 日志在 logs/；每个服务用 setsid 单独进程组启动，stop_all.sh 按进程组整体停止，不会留孤儿进程。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -43,8 +45,16 @@ echo $! > logs/server.pid
 for _ in $(seq 1 90); do curl -sf "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
 curl -sf "$API/api/health" > /dev/null || { echo "后端启动失败，见 logs/server.log" >&2; exit 1; }
 
-echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI rviz=$RVIZ) ..."
-setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" > logs/gazebo.log 2>&1 &
+echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI rviz=$RVIZ full=${FULL:-false}) ..."
+if [ "${FULL:-false}" = true ]; then
+  # 一键全栈(联调 / 演示用): home_care_bringup = home_sim + 手环数据源 + 语音节点(参数原样透传)
+  extra=()
+  [ -n "${BAND_ADDRESS:-}" ] && extra+=("address:=$BAND_ADDRESS")
+  setsid ros2 launch home_care_bringup home_care_full.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" \
+    band:="${BAND_SOURCE:-fake}" voice:="${VOICE:-true}" ${extra[@]+"${extra[@]}"} > logs/gazebo.log 2>&1 &
+else
+  setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" > logs/gazebo.log 2>&1 &
+fi
 echo $! > logs/gazebo.pid
 
 echo "[4/4] 等待节点就绪后把后端切到 external 执行器 ..."

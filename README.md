@@ -34,6 +34,7 @@ GUI=true bash scripts/start_all.sh         # 需要看 Gazebo 画面时
 bash scripts/stop_all.sh                   # 统一停止，避免残留进程占端口
 ```
 
+- 一键全栈（仿真 + 桥 + 假手环 + 语音文本注入，演示日用）：`FULL=true bash scripts/start_all.sh`；等价于 `ros2 launch home_care_bringup home_care_full.launch.py`（参数见 `home_care_ws/src/home_care_bringup/README.md`，**未在 ROS 2 里运行过**）。
 - `scripts/enter_laonainai.sh` 打开一个干净环境的交互终端。
 - 没有 apt ROS 的机器仍可用 RoboStack 方式：`bash tools/setup_ros_env.sh`（约 10 GB），再 `xvfb-run -a ros2 launch home_care_gazebo home_sim.launch.py`。
 - 首次启动后端自动建表。`GET /` 返回全部接口清单。

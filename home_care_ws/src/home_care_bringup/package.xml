@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>home_care_bringup</name>
+  <version>1.0.0</version>
+  <description>颐护智伴: 一键组合启动(Gazebo 仿真 + 后端桥 + 手环数据源 + 语音节点)。</description>
+  <maintainer email="team@example.com">home-care</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>home_care_gazebo</exec_depend>
+  <exec_depend>home_care_bridge</exec_depend>
+  <exec_depend>home_care_band</exec_depend>
+  <exec_depend>home_care_voice</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
