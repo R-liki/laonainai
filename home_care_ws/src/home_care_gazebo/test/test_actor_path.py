@@ -5,6 +5,7 @@
 """
 import importlib.util
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -20,8 +21,15 @@ try:
 except ModuleNotFoundError as e:  # 没有 ROS 环境时只测试纯逻辑部分
     if "rclpy" not in str(e):
         raise
-    src = NODE.read_text(encoding="utf-8").split("class ActorPath:")[1].split("class ElderPoseSim")[0]
+    text = NODE.read_text(encoding="utf-8")
+    src = text.split("class ActorPath:")[1].split("class ElderPoseSim")[0]
     ns = {"math": math}
+    # 类体用到模块顶部的常量与纯函数(RAD、_lerp_yaw): 只把这两个不带 ROS 依赖的定义也取出来
+    # (此前漏了, 没有 rclpy 的机器上这个回退分支会 NameError, 6 个用例全挂)
+    for name in ("RAD", "_lerp_yaw"):
+        match = re.search(rf"^(?:def )?{name}\b.*?(?=\n\S|\Z)", text, re.MULTILINE | re.DOTALL)
+        assert match, f"elder_pose_sim.py 里找不到顶层定义 {name}"
+        exec(match.group(0), ns)
     exec("class ActorPath:" + src, ns)
     mod.ActorPath = ns["ActorPath"]
 ActorPath = mod.ActorPath
