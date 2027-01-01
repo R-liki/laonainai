@@ -11,7 +11,7 @@
 | 模型 | 来源 | 许可 | 用途 |
 |---|---|---|---|
 | 官方骨骼动画（`walk / stand / sitting / sit_down / talk_a / talk_b .dae`） | Gazebo Classic 11 自带（`/usr/share/gazebo-11/media/models/`） | 随 gazebo11 软件包（Apache-2.0 / BSD 系） | A01 客厅可动老人（actor） |
-| `ElderLadyPatient` | Gazebo Fuel 官方模型库，由医护工作区下载（`~/.gazebo/models/`，只读复制到 `home_care_gazebo/models/elder_bed/`） | 以 `model.config` 中登记的作者与许可为准（导入时在此补登） | A02 卧室卧床老人 |
+| `ElderLadyPatient` → 本仓库 `models/elder_bed/` | Gazebo Fuel 模型，由医护工作区下载到 `~/.gazebo/models/`（原件只读，复制时去掉了网格碰撞、改名为 `elder_bed`）。描述注明：角色由 Autodesk Character Generator 生成，姿势来自 Mixamo | **`model.config` 没有许可字段、作者为空**。本地仿真演示可用；**公开仓库前请先确认许可**，或改为不提交模型、由脚本从 Fuel 下载 | A02 卧室卧床老人 |
 | `MaleVisitorSit` / `FemaleVisitorSit` | 同上 | 同上 | 备用坐姿人物 |
 
 - 导入任何第三方 3D 模型时，以下载页 / `model.config` 当时标注的许可为准，并在此登记。

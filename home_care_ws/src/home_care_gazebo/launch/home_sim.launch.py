@@ -23,6 +23,8 @@ def setup(context):
     urdf = open(os.path.join(pkg, "urdf", f"home_robot_{body}.urdf"), encoding="utf-8").read()
     urdf = urdf.replace("__CONTROLLERS__", os.path.join(pkg, "config", "controllers.yaml"))
     sim = {"use_sim_time": True}
+    # world 里的 model://elder_bed 等模型放在本包的 models/ 下
+    os.environ["GAZEBO_MODEL_PATH"] = os.path.join(pkg, "models") + ":" + os.environ.get("GAZEBO_MODEL_PATH", "")
 
     def include(name, **args):
         return IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(nav, "launch", name)),
@@ -35,6 +37,9 @@ def setup(context):
         Node(package="gazebo_ros", executable="spawn_entity.py", arguments=["-topic", "robot_description", "-entity", "home_robot", "-x", "0.70", "-y", "0.80", "-z", "0.01", "-timeout", "90"], output="screen"),
         TimerAction(period=12.0, actions=[include("localization_launch.py", map=os.path.join(pkg, "maps", "home.yaml")), include("navigation_launch.py")]),
     ]
+    # 可动老人(actor)的真值位姿: 按与 world 同源的航点表插值, 发布 /home/sim/elder/<id>/pose 和 TF
+    if LaunchConfiguration("elder_pose").perform(context) == "true":
+        actions.append(Node(package="home_care_gazebo", executable="elder_pose_sim", parameters=[sim], output="screen"))
     if body == "single_arm":
         actions += [
             TimerAction(period=4.0, actions=[Node(package="controller_manager", executable="spawner", output="screen",
@@ -55,5 +60,6 @@ def generate_launch_description():
         DeclareLaunchArgument("gui", default_value="false"),
         DeclareLaunchArgument("bridge", default_value="true"),
         DeclareLaunchArgument("api_base", default_value="http://127.0.0.1:3000"),
+        DeclareLaunchArgument("elder_pose", default_value="true"),
         OpaqueFunction(function=setup),
     ])

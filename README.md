@@ -9,8 +9,8 @@
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M0 | 基线落地（本仓库 + 本机 Gazebo 验收） | 进行中 |
-| M1 | 可动老人 + 卧床老人 + 导航可视化 | 未开始 |
+| M0 | 基线落地（本仓库 + 本机 Gazebo 验收） | ✅ 完成：vitest 92/92，巡检 4/4，取物 3/3 |
+| M1 | 可动老人（官方 actor）+ 卧床老人 + 导航可视化 | ✅ 完成：巡检 2 圈 8/8，到位误差均值 3.0 cm |
 | M2 | 语音闭环（ASR / TTS / 唤醒） | 未开始 |
 | M3 | LLM 对话与意图（默认关闭，可插拔） | 未开始 |
 | M4 | 视觉升级（YOLO + ArUco 兜底） | 未开始 |
@@ -18,7 +18,7 @@
 | M6 | 家属端 / 护理端网页 + 机器人屏幕 | 未开始 |
 | M7 | 三幕联调 + 实测指标 + 答辩材料 | 未开始 |
 
-基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（7×5 m 一室一厅、P0–P3 航点、Nav2、单臂 + 托盘 + 头部相机）。
+基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（7×5 m 一室一厅、P0–P3 航点、Nav2、单臂 + 托盘 + 头部相机、可动老人 actor + 卧床老人模型、`elder_pose_sim` 真值位姿）。
 
 **开工前请先读 [`docs/doc_issues.md`](docs/doc_issues.md)**：臂座高度、遥控器摆向和到位门限的核验结论都在里面，不要按直觉改。
 

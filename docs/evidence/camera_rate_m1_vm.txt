@@ -1,0 +1,15 @@
+# 相机帧率对比 (无界面 headless, 同条件各 25 s, 2027-01-01, 本机 VM)
+# 工具: python3 tools/measure_camera_rate.py --seconds 25
+
+## 新场景 (actor + elder_bed)
+topic /head_camera/image_raw: 35 帧 / 25.0 s = 1.40 Hz (墙钟), 分辨率 (1280, 960)
+仿真时间推进 23.7 s / 墙钟 25.0 s -> 实时率 0.95; 按仿真时间帧率 1.48 Hz
+老人真值: 177 条; 首样本 ('A01', 1.0, 3.066666666666667, 25.0), 末样本 ('A01', 2.3544444444444435, 1.2, 48.7)
+
+## 基线场景 (圆柱占位老人, commit fb21aad 的 home.world)
+topic /head_camera/image_raw: 24 帧 / 25.1 s = 0.96 Hz (墙钟), 分辨率 (1280, 960)
+仿真时间推进 21.7 s / 墙钟 25.1 s -> 实时率 0.86; 按仿真时间帧率 1.11 Hz
+
+## 新场景另一次测量 (更早, 25 s)
+topic /head_camera/image_raw: 22 帧 / 25.0 s = 0.88 Hz (墙钟); 实时率 0.93
+topic /head_camera/image_raw: 1280x960, 标称 2 Hz

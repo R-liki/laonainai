@@ -31,6 +31,8 @@ def write_ros_configs() -> None:
     presets = json.loads((TARGET.parent / "arm_presets.json").read_text())
     (pkg / "config").mkdir(parents=True, exist_ok=True)
     (pkg / "config/items.json").write_text(json.dumps({"safe_pose": presets["safe_pose"], "items": items}, ensure_ascii=False, indent=1) + "\n")
+    # 可动老人轨迹: elder_pose_sim 节点按它算真值位姿(与 build_home_world.py 写进 world 的轨迹同源)
+    (pkg / "config/elder_path.json").write_text(json.dumps(L.ACTORS, ensure_ascii=False, indent=1) + "\n")
     nav = pkg / "config/nav2_params.yaml"
     if nav.exists():
         hull = [[round(x, 3), round(y, 3)] for x, y in L.convex_hull(L.footprint_points())]

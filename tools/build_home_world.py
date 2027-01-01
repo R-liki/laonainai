@@ -1,4 +1,9 @@
-"""由唯一真源生成 Gazebo Classic 11 的 home.world。老人先用圆柱占位(Grab3D 模型导入后替换)。"""
+"""由唯一真源生成 Gazebo Classic 11 的 home.world。
+
+老人不再用圆柱占位:
+  - visual=actor_walk  -> Gazebo 官方骨骼动画 <actor>(walk.dae), 按航点轨迹走动, 无碰撞体
+  - visual=bed_patient -> <include> models/elder_bed(医护的 ElderLadyPatient 复制件, 仅视觉), 碰撞由床盒子负责
+"""
 from __future__ import annotations
 
 import math
@@ -10,11 +15,37 @@ import home_layout as L
 OUT = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo/worlds/home.world"
 
 
-def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: float = 0.0, collide=True) -> str:
+def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: float = 0.0, collide=True, visual=True) -> str:
     col = f"<collision name='c'><geometry>{geom}</geometry></collision>" if collide else ""
+    vis = (f"<visual name='v'><geometry>{geom}</geometry>"
+           f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual>") if visual else ""
     return (f"    <model name='{name}'><static>true</static><pose>{x:.3f} {y:.3f} {z:.3f} 0 0 {yaw:.4f}</pose>"
-            f"<link name='l'>{col}<visual name='v'><geometry>{geom}</geometry>"
-            f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual></link></model>\n")
+            f"<link name='l'>{col}{vis}</link></model>\n")
+
+
+def actor(e: dict) -> str:
+    """可动老人: 皮肤和动画都用 Gazebo 自带的官方骨骼动画文件; 轨迹由唯一真源的航点表给出, 循环播放。"""
+    a = L.ACTORS[e["id"]]
+    skin = f"file://{L.ACTOR_SKIN}"
+    if not Path(L.ACTOR_SKIN).exists():
+        raise SystemExit(f"官方骨骼动画文件不存在: {L.ACTOR_SKIN} (请确认 gazebo11 已安装)")
+    t0, x0, y0, yaw0 = a["waypoints"][0]
+    wps = "".join(f"<waypoint><time>{t:.3f}</time><pose>{x:.3f} {y:.3f} 0 0 0 {math.radians(yaw):.5f}</pose></waypoint>"
+                  for t, x, y, yaw in a["waypoints"])
+    # SDF 1.6: trajectory 的 id 必须是整数(每个 actor 自己的脚本内唯一), 不能用老人编号
+    return (f"    <actor name='elder_{e['id']}'><pose>{x0:.3f} {y0:.3f} 0 0 0 {math.radians(yaw0):.5f}</pose>"
+            f"<skin><filename>{skin}</filename></skin>"
+            f"<animation name='{a['animation']}'><filename>{skin}</filename><interpolate_x>true</interpolate_x></animation>"
+            f"<script><loop>true</loop><delay_start>0.000</delay_start><auto_start>true</auto_start>"
+            f"<trajectory id='0' type='{a['animation']}'>{wps}</trajectory></script></actor>\n")
+
+
+def bed_patient(e: dict) -> str:
+    """卧床老人: 模型长轴在模型 x 方向, 按 BED_MODEL 的 yaw 转到与床盒子(长轴朝北)一致。"""
+    x, y, _ = e["pose"]
+    b = L.BED_MODEL
+    return (f"    <include><uri>model://{b['name']}</uri><name>elder_{e['id']}_bed</name>"
+            f"<pose>{x:.3f} {y:.3f} 0 0 0 {math.radians(b['yaw_deg']):.5f}</pose></include>\n")
 
 
 def box(x: float, y: float, z: float) -> str:
@@ -58,14 +89,23 @@ def main() -> None:
     for i, b in enumerate(L.obstacle_boxes()[:6]):
         parts.append(model(f"wall_{i}", (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, h / 2,
                            box(b[1] - b[0], b[3] - b[2], h), "0.92 0.90 0.86 1"))
+    bed_has_patient = any(e.get("visual") == "bed_patient" and e["on_furniture"] == "bed" for e in L.ELDERS)
     for f in L.FURNITURE:
         b = f["box"]
+        # 有卧床老人模型时, 床盒子只留碰撞(雷达/地图/物理一致), 显示交给模型
         parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2,
-                           box(b[1] - b[0], b[3] - b[2], f["height"]), f["color"]))
+                           box(b[1] - b[0], b[3] - b[2], f["height"]), f["color"], visual=not (f["id"] == "bed" and bed_has_patient)))
     parts += [movable(it) for it in L.ITEMS if it["enabled"]]
     px, py, pz = L.PILLBOX["pose"]
     parts.append(model("pillbox", px, py, pz, box(*L.PILLBOX["size"]), "0.1 0.4 0.9 1"))
     for e in L.ELDERS:
+        visual = e.get("visual", "cylinder")
+        if visual == "actor_walk":
+            parts.append(actor(e))
+            continue
+        if visual == "bed_patient":
+            parts.append(bed_patient(e))
+            continue
         x, y, yaw = e["pose"]
         seated = e["on_furniture"] is not None
         height = 0.9 if seated else 1.6

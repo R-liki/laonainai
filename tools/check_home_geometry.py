@@ -114,6 +114,35 @@ def main() -> int:
         d = min(rect_dist(px, py, box) for px, py in routes)
         check(d >= 0.3, f"背景件 {did} 离路线 {d:.2f} m >= 0.3 m")
 
+    # 可动老人(actor 无碰撞体, 只能靠几何校验防止"穿墙穿家具"): 轨迹每 0.1 m 采样, 离墙/家具 >= 0.25 m; 步速 <= 0.35 m/s
+    for eid, a in L.ACTORS.items():
+        wps = a["waypoints"]
+        worst, speeds = 1e9, []
+        for (t0, x0, y0, _), (t1, x1, y1, _) in zip(wps, wps[1:]):
+            seg = math.hypot(x1 - x0, y1 - y0)
+            speeds.append(seg / (t1 - t0))
+            n = max(2, int(seg / 0.1) + 2)
+            for k in range(n):
+                f = k / (n - 1)
+                worst = min(worst, clearance(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f))
+        check(worst >= 0.25, f"老人 {eid} 步行轨迹离墙/家具 {worst:.2f} m >= 0.25 m")
+        check(max(speeds) <= 0.35, f"老人 {eid} 步速 {min(speeds):.2f}–{max(speeds):.2f} m/s <= 0.35 m/s")
+
+    # 卧床老人模型: 旋转后的外接框要在房间内, 且相对床盒子的外伸 <= 0.15 m(碰撞仍由床盒子负责)
+    for e in L.ELDERS:
+        if e.get("visual") != "bed_patient":
+            continue
+        bm, yaw = L.BED_MODEL, math.radians(L.BED_MODEL["yaw_deg"])
+        hx, hy, ox = bm["size_xyz"][0] / 2, bm["size_xyz"][1] / 2, bm["center_offset_x"]
+        corners = [(ox + sx * hx, sy * hy) for sx in (-1, 1) for sy in (-1, 1)]
+        pts = [(e["pose"][0] + lx * math.cos(yaw) - ly * math.sin(yaw), e["pose"][1] + lx * math.sin(yaw) + ly * math.cos(yaw)) for lx, ly in corners]
+        aabb = [min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts)]
+        inside = 0 <= aabb[0] and aabb[1] <= L.ROOM["width"] and 0 <= aabb[2] and aabb[3] <= L.ROOM["depth"]
+        bed = L.furniture(e["on_furniture"])["box"]
+        over = max(bed[0] - aabb[0], aabb[1] - bed[1], bed[2] - aabb[2], aabb[3] - bed[3])
+        check(inside, f"老人 {e['id']} 床模型外接框 {aabb[0]:.2f}–{aabb[1]:.2f} × {aabb[2]:.2f}–{aabb[3]:.2f} 在房间内")
+        check(over <= 0.15, f"老人 {e['id']} 床模型相对床盒子外伸 {max(over, 0):.2f} m <= 0.15 m")
+
     table = L.furniture("coffee_table")["box"]
     for it in L.ITEMS:
         x, y = it["pose"][0], it["pose"][1]

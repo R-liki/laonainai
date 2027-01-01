@@ -116,24 +116,26 @@
    "device_id": "A01",
    "room": "living",
    "pose": [
-    2.65,
-    4.35,
+    3.3,
+    3.6,
     -90.0
    ],
    "radius": 0.2,
-   "on_furniture": "sofa"
+   "on_furniture": null,
+   "visual": "actor_walk"
   },
   {
    "id": "A02",
    "device_id": "A02",
    "room": "bedroom",
    "pose": [
-    5.85,
-    2.55,
-    90.0
+    6.3,
+    3.93,
+    0.0
    ],
-   "radius": 0.18,
-   "on_furniture": null
+   "radius": 0.3,
+   "on_furniture": "bed",
+   "visual": "bed_patient"
   }
  ],
  "pillbox": {
@@ -538,12 +540,6 @@
    4.3,
    0.02,
    0.4
-  ],
-  [
-   5.67,
-   6.03,
-   2.37,
-   2.73
   ]
  ]
 }

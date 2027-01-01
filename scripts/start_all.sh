@@ -45,10 +45,17 @@ echo $! > logs/gazebo.pid
 
 echo "[4/4] 等待节点就绪后把后端切到 external 执行器 ..."
 # --no-daemon：避免用到别的 shell 启动的、发现环境不一致的 ros2 daemon
+bridge_up=0
 for _ in $(seq 1 45); do
-  timeout 15 ros2 node list --no-daemon 2>/dev/null | grep -q "/home_care_bridge" && break
+  if timeout 15 ros2 node list --no-daemon 2>/dev/null | grep -q "/home_care_bridge"; then bridge_up=1; break; fi
   sleep 2
 done
+if ! pgrep -x gzserver > /dev/null; then
+  echo "gzserver 没有运行，launch 可能失败。最近日志:" >&2; tail -n 15 logs/gazebo.log >&2; exit 1
+fi
+if [ "$bridge_up" != 1 ]; then
+  echo "bridge 节点在 90 s 内没有出现。最近日志:" >&2; tail -n 15 logs/gazebo.log >&2; exit 1
+fi
 curl -s -X POST "$API/api/robot/mode" -H 'content-type: application/json' -d '{"mode":"external"}' > /dev/null
 echo
 echo "完成。"

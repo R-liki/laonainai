@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+
+<sdf version="1.6">
+  <model name='elder_bed'>
+    <static>true</static>
+    <link name="body">
+      <pose>0 0 0 0 0 0</pose>
+
+      <!-- 只显示, 不做碰撞: 碰撞体在 world 的 bed 盒子上 -->
+      <visual name="visual">
+        <geometry>
+          <mesh>
+            <uri>model://elder_bed/meshes/ElderFemale.obj</uri>
+          </mesh>
+        </geometry>
+      </visual>
+
+    </link>
+  </model>
+</sdf>

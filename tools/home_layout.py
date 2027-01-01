@@ -26,11 +26,31 @@ FURNITURE = [
 ]
 DECOR_IDS = ["bookshelf", "sideboard"]
 
-# 静态老人(只放编号,姓名单独存 identity schema)。A01 坐在沙发右端,A02 站在床尾南侧。
+# 老人(只放编号,姓名单独存 identity schema)。
+#   visual = "actor_walk"  : Gazebo 官方骨骼动画 actor, 按 ACTORS 里的航点轨迹走动(无碰撞体, 不进地图/代价地图)
+#   visual = "bed_patient" : 卧床老人, 用 models/elder_bed(复制自医护的 ElderLadyPatient), 碰撞由床盒子负责
+#   visual = "cylinder"    : 圆柱占位(默认), 站立的(on_furniture=None)会进导航障碍物
 ELDERS = [
-    {"id": "A01", "device_id": "A01", "room": "living", "pose": [2.65, 4.35, -90.0], "radius": 0.20, "on_furniture": "sofa"},
-    {"id": "A02", "device_id": "A02", "room": "bedroom", "pose": [5.85, 2.55, 90.0], "radius": 0.18, "on_furniture": None},
+    {"id": "A01", "device_id": "A01", "room": "living", "pose": [3.30, 3.60, -90.0], "radius": 0.20, "on_furniture": None, "visual": "actor_walk"},
+    {"id": "A02", "device_id": "A02", "room": "bedroom", "pose": [6.30, 3.93, 0.0], "radius": 0.30, "on_furniture": "bed", "visual": "bed_patient"},
 ]
+
+# 可动老人(Gazebo actor)。skin/animation 用 Gazebo Classic 11 自带的官方骨骼动画文件, 零下载。
+# waypoints = [到达时刻 s, x, y, 朝向 yaw°]; 相邻航点之间匀速直线, 走完最后一点回到第一点循环。
+# 老人步速按 0.25–0.3 m/s; 路线避开茶几/沙发/电视柜和机器人 P0–P3 巡检路线的主要停靠点。
+ACTOR_SKIN = "/usr/share/gazebo-11/media/models/walk.dae"
+ACTORS = {
+    "A01": {"animation": "walking", "loop_s": 36.0, "waypoints": [
+        [0.0, 3.30, 3.60, -90.0],   # 茶几东侧, 面向南
+        [9.0, 3.30, 1.20, 180.0],   # 向南走到客厅南通道
+        [18.0, 1.00, 1.20, 90.0],   # 向西走到电视柜西侧
+        [27.0, 1.00, 3.60, 20.0],   # 向北走到沙发前
+        [31.0, 2.00, 3.80, -9.0],   # 沿沙发与茶几之间的通道向东
+        [36.0, 3.30, 3.60, -90.0],  # 回到起点(与首点重合, 循环无缝)
+    ]},
+}
+# 卧床老人模型(长轴在模型 x 方向): 由 build_home_world.py 以 yaw 旋转放到床盒子上。
+BED_MODEL = {"name": "elder_bed", "size_xyz": [2.141, 1.089, 1.028], "center_offset_x": 0.080, "yaw_deg": -90.0}
 
 PILLBOX = {"pose": [5.45, 4.60, 0.57], "size": [0.12, 0.08, 0.04]}
 
@@ -97,7 +117,7 @@ def waypoint(wid: str) -> dict:
 
 
 def obstacle_boxes() -> list[list[float]]:
-    """导航用障碍物矩形(含墙、家具、站立老人)。"""
+    """导航用障碍物矩形(含墙、家具、站立的圆柱占位老人)。可动 actor 和卧床老人不算: 前者在动, 后者已被床盒子覆盖。"""
     w, d, t = ROOM["width"], ROOM["depth"], ROOM["wall_thickness"]
     px, (dy0, dy1) = PARTITION["x"], PARTITION["door_y"]
     boxes = [
@@ -107,7 +127,7 @@ def obstacle_boxes() -> list[list[float]]:
     ]
     boxes += [f["box"] for f in FURNITURE]
     for e in ELDERS:
-        if e["on_furniture"] is None:
+        if e["on_furniture"] is None and e.get("visual", "cylinder") == "cylinder":
             x, y, r = e["pose"][0], e["pose"][1], e["radius"]
             boxes.append([x - r, x + r, y - r, y + r])
     return boxes
