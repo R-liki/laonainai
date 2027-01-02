@@ -20,7 +20,22 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from . import topics
 from .marker_math import item_pose
 
-DEFAULT_ITEMS_FILE = Path(__file__).resolve().parents[2] / "home_care_gazebo/config/items.json"
+DEFAULT_ITEMS_FILE_PATH = Path(__file__).resolve().parents[2] / "home_care_gazebo" / "config" / "items.json"
+
+
+def _default_items_file() -> Path:
+    """优先取 home_care_gazebo 安装 share 下的 config/items.json(兼容非 symlink colcon build 与裸 ros2 run), 回退源码布局。"""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        p = Path(get_package_share_directory("home_care_gazebo")) / "config" / "items.json"
+        if p.is_file():
+            return p
+    except Exception:  # noqa: BLE001 - 未 source install/setup.bash 时回退源码路径
+        pass
+    return DEFAULT_ITEMS_FILE_PATH
+
+
+DEFAULT_ITEMS_FILE = _default_items_file()
 _ENCODINGS = {
     "rgb8": (3, cv2.COLOR_RGB2GRAY),
     "bgr8": (3, cv2.COLOR_BGR2GRAY),

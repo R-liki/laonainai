@@ -36,8 +36,22 @@ SEGMENT_SCALE = 1.5  # 角速度安全系数(时间 = scale * 最大关节差 / 
 GRIPPER_MOVE_S = 1.0  # 夹爪合拢/张开时间
 GRIPPER_HOLD_S = 0.5  # 夹爪末尾保持, 让接触稳定后再读开度
 CONTROLLER_GOAL_TIME_S = 2.0  # 与 config/controllers.yaml 的 goal_time: 2.0 对齐
-DEFAULT_ITEMS_FILE = Path(__file__).resolve().parents[2] / "home_care_gazebo/config/items.json"
 JOINT_KEYS = {"grasp": ("pre", "grasp", "lift"), "place_tray": ("pre", "grasp", "lift"), "safe_pose": ("safe",)}
+
+
+def _default_items_file() -> Path:
+    """优先取 home_care_gazebo 安装 share 下的 config/items.json(兼容非 symlink colcon build 与裸 ros2 run), 回退源码布局。"""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        p = Path(get_package_share_directory("home_care_gazebo")) / "config" / "items.json"
+        if p.is_file():
+            return p
+    except Exception:  # noqa: BLE001 - 未 source install/setup.bash 时回退源码路径
+        pass
+    return Path(__file__).resolve().parents[2] / "home_care_gazebo" / "config" / "items.json"
+
+
+DEFAULT_ITEMS_FILE = _default_items_file()
 
 
 class Aborted(Exception):
