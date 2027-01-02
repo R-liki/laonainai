@@ -1,0 +1,253 @@
+# 家具网格检查 · cloud
+
+- 检查时间: 2027-01-02T10:31:18+08:00(ISO 8601)
+- 环境: z.ai 云端沙箱(无 ROS 2 / Gazebo): 离线静态检查 world 文本与 OBJ 顶点, **未在 Gazebo 里运行过**
+- 输入: worlds/home.world(精细版, 38.0 KB), models/home_furniture/meshes/*.obj(sculta-3d 0.6.0 离线生成)
+- 命令: `python3 tools/sculta_models.py && python3 tools/build_home_world.py --skip-asset-check && python3 tools/check_models.py`
+- 约束: 部件并集包围盒 ⊆ 碰撞盒(外凸 ≤ 0.01 mm); X/Y 内缩 ≤ 10 mm; 靠墙 / 靠地面平齐 ≤ 1 mm; 高度不超碰撞盒; 单件 ≤ 4000 三角形, 合计 ≤ 25000
+
+[PASS] sofa: 碰撞盒 == home_layout 的 [1.1, 2.9, 4.1, 4.85, 0.0, 0.75](碰撞没动)
+[PASS] sofa: world 里的网格部件与设计表一致(4 个)
+[PASS] sofa_back_cushions: 网格文件存在 model://home_furniture/meshes/sofa_back_cushions.obj
+[PASS] sofa_back_cushions: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sofa_back_cushions: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sofa_cushions: 网格文件存在 model://home_furniture/meshes/sofa_cushions.obj
+[PASS] sofa_cushions: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sofa_cushions: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sofa_frame: 网格文件存在 model://home_furniture/meshes/sofa_frame.obj
+[PASS] sofa_frame: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sofa_frame: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sofa_legs: 网格文件存在 model://home_furniture/meshes/sofa_legs.obj
+[PASS] sofa_legs: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sofa_legs: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sofa: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] sofa: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] sofa: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] sofa: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] sofa: 高度不超碰撞盒(顶面 0.750 <= 0.750 m)
+[PASS] sofa: 三角形 744 <= 4000
+[PASS] coffee_table: 碰撞盒 == home_layout 的 [1.6, 2.8, 2.65, 3.25, 0.0, 0.62](碰撞没动)
+[PASS] coffee_table: world 里的网格部件与设计表一致(2 个)
+[PASS] coffee_table_legs: 网格文件存在 model://home_furniture/meshes/coffee_table_legs.obj
+[PASS] coffee_table_legs: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] coffee_table_legs: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] coffee_table_top: 网格文件存在 model://home_furniture/meshes/coffee_table_top.obj
+[PASS] coffee_table_top: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] coffee_table_top: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] coffee_table: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] coffee_table: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] coffee_table: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] coffee_table: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] coffee_table: 高度不超碰撞盒(顶面 0.620 <= 0.620 m)
+[PASS] coffee_table: 三角形 84 <= 4000
+[PASS] tv_cabinet: 碰撞盒 == home_layout 的 [1.3, 3.1, 0.1, 0.5, 0.0, 0.5](碰撞没动)
+[PASS] tv_cabinet: world 里的网格部件与设计表一致(4 个)
+[PASS] tv_cabinet_body: 网格文件存在 model://home_furniture/meshes/tv_cabinet_body.obj
+[PASS] tv_cabinet_body: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] tv_cabinet_body: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] tv_cabinet_doors: 网格文件存在 model://home_furniture/meshes/tv_cabinet_doors.obj
+[PASS] tv_cabinet_doors: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] tv_cabinet_doors: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] tv_cabinet_handles: 网格文件存在 model://home_furniture/meshes/tv_cabinet_handles.obj
+[PASS] tv_cabinet_handles: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] tv_cabinet_handles: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] tv_cabinet_top: 网格文件存在 model://home_furniture/meshes/tv_cabinet_top.obj
+[PASS] tv_cabinet_top: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] tv_cabinet_top: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] tv_cabinet: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] tv_cabinet: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] tv_cabinet: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] tv_cabinet: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] tv_cabinet: 高度不超碰撞盒(顶面 0.500 <= 0.500 m)
+[PASS] tv_cabinet: 三角形 164 <= 4000
+[PASS] charger: 碰撞盒 == home_layout 的 [0.08, 0.28, 0.65, 0.95, 0.0, 0.15](碰撞没动)
+[PASS] charger: world 里的网格部件与设计表一致(2 个)
+[PASS] charger_base: 网格文件存在 model://home_furniture/meshes/charger_base.obj
+[PASS] charger_base: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] charger_base: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] charger_strip: 网格文件存在 model://home_furniture/meshes/charger_strip.obj
+[PASS] charger_strip: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] charger_strip: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] charger: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] charger: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] charger: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] charger: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] charger: 高度不超碰撞盒(顶面 0.150 <= 0.150 m)
+[PASS] charger: 三角形 24 <= 4000
+[PASS] nightstand: 碰撞盒 == home_layout 的 [5.225, 5.675, 4.4, 4.8, 0.0, 0.55](碰撞没动)
+[PASS] nightstand: world 里的网格部件与设计表一致(4 个)
+[PASS] nightstand_body: 网格文件存在 model://home_furniture/meshes/nightstand_body.obj
+[PASS] nightstand_body: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] nightstand_body: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] nightstand_drawers: 网格文件存在 model://home_furniture/meshes/nightstand_drawers.obj
+[PASS] nightstand_drawers: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] nightstand_drawers: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] nightstand_handles: 网格文件存在 model://home_furniture/meshes/nightstand_handles.obj
+[PASS] nightstand_handles: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] nightstand_handles: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] nightstand_legs: 网格文件存在 model://home_furniture/meshes/nightstand_legs.obj
+[PASS] nightstand_legs: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] nightstand_legs: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] nightstand: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] nightstand: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] nightstand: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] nightstand: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] nightstand: 高度不超碰撞盒(顶面 0.550 <= 0.550 m)
+[PASS] nightstand: 三角形 160 <= 4000
+[PASS] bookshelf: 碰撞盒 == home_layout 的 [5.4, 6.6, 0.02, 0.3, 0.0, 1.2](碰撞没动)
+[PASS] bookshelf: world 里的网格部件与设计表一致(5 个)
+[PASS] bookshelf_books_a: 网格文件存在 model://home_furniture/meshes/bookshelf_books_a.obj
+[PASS] bookshelf_books_a: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] bookshelf_books_a: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] bookshelf_books_b: 网格文件存在 model://home_furniture/meshes/bookshelf_books_b.obj
+[PASS] bookshelf_books_b: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] bookshelf_books_b: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] bookshelf_books_c: 网格文件存在 model://home_furniture/meshes/bookshelf_books_c.obj
+[PASS] bookshelf_books_c: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] bookshelf_books_c: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] bookshelf_books_d: 网格文件存在 model://home_furniture/meshes/bookshelf_books_d.obj
+[PASS] bookshelf_books_d: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] bookshelf_books_d: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] bookshelf_frame: 网格文件存在 model://home_furniture/meshes/bookshelf_frame.obj
+[PASS] bookshelf_frame: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] bookshelf_frame: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] bookshelf: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] bookshelf: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] bookshelf: 靠墙的面平齐(y0 南墙; 内缩 0.0 mm <= 1 mm)
+[PASS] bookshelf: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] bookshelf: 高度不超碰撞盒(顶面 1.200 <= 1.200 m)
+[PASS] bookshelf: 三角形 1288 <= 4000
+[PASS] sideboard: 碰撞盒 == home_layout 的 [3.5, 4.3, 0.02, 0.4, 0.0, 0.8](碰撞没动)
+[PASS] sideboard: world 里的网格部件与设计表一致(4 个)
+[PASS] sideboard_body: 网格文件存在 model://home_furniture/meshes/sideboard_body.obj
+[PASS] sideboard_body: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sideboard_body: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sideboard_doors: 网格文件存在 model://home_furniture/meshes/sideboard_doors.obj
+[PASS] sideboard_doors: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sideboard_doors: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sideboard_handles: 网格文件存在 model://home_furniture/meshes/sideboard_handles.obj
+[PASS] sideboard_handles: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sideboard_handles: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sideboard_top: 网格文件存在 model://home_furniture/meshes/sideboard_top.obj
+[PASS] sideboard_top: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] sideboard_top: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] sideboard: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] sideboard: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] sideboard: 靠墙的面平齐(y0 南墙; 内缩 0.0 mm <= 1 mm)
+[PASS] sideboard: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] sideboard: 高度不超碰撞盒(顶面 0.800 <= 0.800 m)
+[PASS] sideboard: 三角形 164 <= 4000
+[PASS] kitchen_counter: 碰撞盒 == home_layout 的 [0.0, 0.6, 1.6, 3.4, 0.0, 0.9](碰撞没动)
+[PASS] kitchen_counter: world 里的网格部件与设计表一致(7 个)
+[PASS] kitchen_counter_basin: 网格文件存在 model://home_furniture/meshes/kitchen_counter_basin.obj
+[PASS] kitchen_counter_basin: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_basin: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_body: 网格文件存在 model://home_furniture/meshes/kitchen_counter_body.obj
+[PASS] kitchen_counter_body: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_body: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_doors: 网格文件存在 model://home_furniture/meshes/kitchen_counter_doors.obj
+[PASS] kitchen_counter_doors: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_doors: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_faucet: 网格文件存在 model://home_furniture/meshes/kitchen_counter_faucet.obj
+[PASS] kitchen_counter_faucet: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_faucet: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_handles: 网格文件存在 model://home_furniture/meshes/kitchen_counter_handles.obj
+[PASS] kitchen_counter_handles: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_handles: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_toe: 网格文件存在 model://home_furniture/meshes/kitchen_counter_toe.obj
+[PASS] kitchen_counter_toe: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_toe: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter_top: 网格文件存在 model://home_furniture/meshes/kitchen_counter_top.obj
+[PASS] kitchen_counter_top: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] kitchen_counter_top: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] kitchen_counter: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] kitchen_counter: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] kitchen_counter: 靠墙的面平齐(x0 西墙; 内缩 0.0 mm <= 1 mm)
+[PASS] kitchen_counter: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] kitchen_counter: 高度不超碰撞盒(顶面 0.895 <= 0.900 m)
+[PASS] kitchen_counter: 三角形 420 <= 4000
+[PASS] dining_table: 碰撞盒 == home_layout 的 [0.15, 0.95, 4.15, 4.85, 0.0, 0.75](碰撞没动)
+[PASS] dining_table: world 里的网格部件与设计表一致(2 个)
+[PASS] dining_table_legs: 网格文件存在 model://home_furniture/meshes/dining_table_legs.obj
+[PASS] dining_table_legs: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] dining_table_legs: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] dining_table_top: 网格文件存在 model://home_furniture/meshes/dining_table_top.obj
+[PASS] dining_table_top: 网格 visual 不带 pose(坐标已含相对模型原点的位置)
+[PASS] dining_table_top: 绕向与法线一致(外法线逆时针, 零面积三角形 0 个)
+[PASS] dining_table: 部件并集包围盒不超出碰撞盒(最大外凸 0.00 mm <= 0.01 mm)
+[PASS] dining_table: X/Y 内缩最大 0.0 mm <= 10 mm
+[PASS] dining_table: 靠墙的面平齐(无靠墙面; 内缩 0.0 mm <= 1 mm)
+[PASS] dining_table: 靠地面平齐(底面离地 0.0 mm <= 1 mm)
+[PASS] dining_table: 高度不超碰撞盒(顶面 0.750 <= 0.750 m)
+[PASS] dining_table: 三角形 84 <= 4000
+[PASS] sofa: world 里有精细网格 visual
+[PASS] coffee_table: world 里有精细网格 visual
+[PASS] tv_cabinet: world 里有精细网格 visual
+[PASS] charger: world 里有精细网格 visual
+[PASS] nightstand: world 里有精细网格 visual
+[PASS] bookshelf: world 里有精细网格 visual
+[PASS] sideboard: world 里有精细网格 visual
+[PASS] kitchen_counter: world 里有精细网格 visual
+[PASS] dining_table: world 里有精细网格 visual
+[PASS] 全场景网格三角形合计 3132(mesh visual 34 个) <= 25000
+[PASS] home.world 大小 38.0 KB < 60 KB
+[PASS] 精细版 world 去掉 <visual> 后与 --plain 方块版逐字节相同(碰撞 / pose / 物理没动)
+[PASS] 磁盘上的 home.world 就是当前脚本生成的精细版(未过期)
+[PASS] models/home_furniture/model.sdf 里的 34 个网格都存在(0 个缺失)
+
+结果: 全部通过(188 项)
+
+## 每件家具
+
+| 家具 | 部件数 | 三角形数 | 碰撞盒(世界系, m) | 网格包围盒并集(世界系, m) | 最大外凸 (mm) | 最大内缩 X/Y (mm) | 结果 |
+|---|---|---|---|---|---|---|---|
+| sofa 沙发 | 4 | 744 | [1.100, 2.900] × [4.100, 4.850] × [0.000, 0.750] | [1.100, 2.900] × [4.100, 4.850] × [0.000, 0.750] | 0.00 | 0.0 | PASS |
+| coffee_table 茶几 | 2 | 84 | [1.600, 2.800] × [2.650, 3.250] × [0.000, 0.620] | [1.600, 2.800] × [2.650, 3.250] × [0.000, 0.620] | 0.00 | 0.0 | PASS |
+| tv_cabinet 电视柜 | 4 | 164 | [1.300, 3.100] × [0.100, 0.500] × [0.000, 0.500] | [1.300, 3.100] × [0.100, 0.500] × [0.000, 0.500] | 0.00 | 0.0 | PASS |
+| charger 充电座 | 2 | 24 | [0.080, 0.280] × [0.650, 0.950] × [0.000, 0.150] | [0.080, 0.280] × [0.650, 0.950] × [0.000, 0.150] | 0.00 | 0.0 | PASS |
+| nightstand 床头柜 | 4 | 160 | [5.225, 5.675] × [4.400, 4.800] × [0.000, 0.550] | [5.225, 5.675] × [4.400, 4.800] × [0.000, 0.550] | 0.00 | 0.0 | PASS |
+| bookshelf 书架(背景) | 5 | 1288 | [5.400, 6.600] × [0.020, 0.300] × [0.000, 1.200] | [5.400, 6.600] × [0.020, 0.300] × [0.000, 1.200] | 0.00 | 0.0 | PASS |
+| sideboard 餐边柜(背景) | 4 | 164 | [3.500, 4.300] × [0.020, 0.400] × [0.000, 0.800] | [3.500, 4.300] × [0.020, 0.400] × [0.000, 0.800] | 0.00 | 0.0 | PASS |
+| kitchen_counter 厨房台面(背景) | 7 | 420 | [0.000, 0.600] × [1.600, 3.400] × [0.000, 0.900] | [0.000, 0.600] × [1.600, 3.400] × [0.000, 0.895] | 0.00 | 0.0 | PASS |
+| dining_table 餐桌(背景) | 2 | 84 | [0.150, 0.950] × [4.150, 4.850] × [0.000, 0.750] | [0.150, 0.950] × [4.150, 4.850] × [0.000, 0.750] | 0.00 | 0.0 | PASS |
+
+合计: 9 件家具, 34 个网格 visual, 3132 个三角形; 床的视觉来自 models/elder_bed(不改), 可抓取物 / ArUco 板 / 老人模型 / 墙 / 地面未动
+
+## 每个部件(包围盒相对“地面上的碰撞盒中心”, m)
+
+| 网格 | 三角形数 | 包围盒(模型系, m) | 颜色 diffuse |
+|---|---|---|---|
+| sofa_back_cushions | 276 | [-0.745, 0.745] × [0.140, 0.240] × [0.460, 0.720] | 0.56 0.64 0.76 1 |
+| sofa_cushions | 276 | [-0.745, 0.745] × [-0.345, 0.215] × [0.360, 0.480] | 0.56 0.64 0.76 1 |
+| sofa_frame | 120 | [-0.900, 0.900] × [-0.375, 0.375] × [0.060, 0.750] | 0.45 0.55 0.70 1 |
+| sofa_legs | 72 | [-0.855, 0.855] × [-0.330, 0.330] × [0.000, 0.080] | 0.33 0.22 0.13 1 |
+| coffee_table_legs | 48 | [-0.550, 0.550] × [-0.250, 0.250] × [0.000, 0.535] | 0.48 0.36 0.24 1 |
+| coffee_table_top | 36 | [-0.600, 0.600] × [-0.300, 0.300] × [0.510, 0.620] | 0.60 0.45 0.30 1 |
+| tv_cabinet_body | 36 | [-0.900, 0.900] × [-0.200, 0.182] × [0.000, 0.475] | 0.35 0.30 0.28 1 |
+| tv_cabinet_doors | 84 | [-0.878, 0.878] × [0.182, 0.200] × [0.080, 0.440] | 0.47 0.43 0.41 1 |
+| tv_cabinet_handles | 24 | [-0.111, 0.111] × [0.189, 0.199] × [0.396, 0.404] | 0.72 0.73 0.75 1 |
+| tv_cabinet_top | 20 | [-0.900, 0.900] × [-0.200, 0.200] × [0.470, 0.500] | 0.26 0.23 0.21 1 |
+| charger_base | 12 | [-0.100, 0.100] × [-0.150, 0.150] × [0.000, 0.150] | 0.16 0.42 0.30 1 |
+| charger_strip | 12 | [-0.018, 0.018] × [-0.100, 0.100] × [0.079, 0.107] | 0.25 0.95 0.45 1 |
+| nightstand_body | 12 | [-0.225, 0.225] × [-0.183, 0.200] × [0.060, 0.550] | 0.55 0.40 0.28 1 |
+| nightstand_drawers | 76 | [-0.195, 0.195] × [-0.200, -0.182] × [0.090, 0.510] | 0.60 0.47 0.37 1 |
+| nightstand_handles | 24 | [-0.048, 0.048] × [-0.199, -0.189] × [0.186, 0.414] | 0.72 0.73 0.75 1 |
+| nightstand_legs | 48 | [-0.190, 0.190] × [-0.165, 0.165] × [0.000, 0.070] | 0.33 0.22 0.13 1 |
+| bookshelf_books_a | 240 | [-0.570, 0.258] × [-0.125, 0.052] × [0.020, 1.139] | 0.72 0.20 0.17 1 |
+| bookshelf_books_b | 324 | [-0.570, 0.530] × [-0.125, 0.054] × [0.020, 1.149] | 0.20 0.34 0.62 1 |
+| bookshelf_books_c | 324 | [-0.570, 0.535] × [-0.125, 0.052] × [0.020, 1.155] | 0.82 0.62 0.24 1 |
+| bookshelf_books_d | 264 | [-0.535, 0.541] × [-0.125, 0.053] × [0.020, 1.137] | 0.24 0.48 0.33 1 |
+| bookshelf_frame | 136 | [-0.600, 0.600] × [-0.140, 0.140] × [0.000, 1.200] | 0.50 0.38 0.25 1 |
+| sideboard_body | 36 | [-0.400, 0.400] × [-0.190, 0.172] × [0.000, 0.770] | 0.50 0.38 0.25 1 |
+| sideboard_doors | 84 | [-0.384, 0.384] × [0.172, 0.190] × [0.100, 0.700] | 0.59 0.49 0.39 1 |
+| sideboard_handles | 24 | [-0.034, 0.034] × [0.178, 0.188] × [0.472, 0.568] | 0.72 0.73 0.75 1 |
+| sideboard_top | 20 | [-0.400, 0.400] × [-0.190, 0.190] × [0.765, 0.800] | 0.38 0.28 0.19 1 |
+| kitchen_counter_basin | 44 | [-0.180, 0.220] × [-0.180, 0.180] × [0.735, 0.780] | 0.70 0.72 0.74 1 |
+| kitchen_counter_body | 12 | [-0.300, 0.285] × [-0.900, 0.900] × [0.095, 0.725] | 0.82 0.82 0.80 1 |
+| kitchen_counter_doors | 168 | [0.285, 0.300] × [-0.895, 0.895] × [0.130, 0.690] | 0.90 0.90 0.88 1 |
+| kitchen_counter_faucet | 100 | [-0.264, -0.081] × [-0.014, 0.014] × [0.777, 0.895] | 0.72 0.73 0.75 1 |
+| kitchen_counter_handles | 48 | [0.289, 0.299] × [-0.869, 0.489] × [0.532, 0.668] | 0.72 0.73 0.75 1 |
+| kitchen_counter_toe | 12 | [-0.300, 0.220] × [-0.880, 0.880] × [0.000, 0.100] | 0.22 0.22 0.23 1 |
+| kitchen_counter_top | 36 | [-0.300, 0.300] × [-0.900, 0.900] × [0.720, 0.780] | 0.80 0.80 0.78 1 |
+| dining_table_legs | 48 | [-0.362, 0.363] × [-0.312, 0.312] × [0.000, 0.675] | 0.53 0.41 0.26 1 |
+| dining_table_top | 36 | [-0.400, 0.400] × [-0.350, 0.350] × [0.645, 0.750] | 0.70 0.55 0.35 1 |

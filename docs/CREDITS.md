@@ -8,12 +8,14 @@
 - `bleak`（hbldh/bleak，MIT）：`home_care_band` 的 BLE 客户端，运行时延迟导入，仓库不包含其源码；未安装时节点给出中文提示并可用 `source:=fake`。
 - `sherpa-onnx`（k2-fsa/sherpa-onnx，Apache-2.0）及其模型发布件（Apache-2.0 系，**各模型的许可以官方发布页为准**）：`home_care_voice` 的 ASR / TTS / 唤醒词包装按 v2.0.4 的 Python 绑定源码编写；**仓库不附带 sherpa-onnx、也不附带任何模型文件**，模型由包内 `scripts/install_models.sh --list` 列出的官方地址按需下载。
 - `ultralytics` YOLO（Ultralytics，AGPL-3.0，**以官方为准**）：`home_care_vision` 只留占位接口，**未安装、未引入、不含权重**；实际采用前请自行评估 AGPL 对分发方式的影响。
+- `sculta`（wrong-nebula/sculta，npm 包 `sculta-3d`，实测版本 0.6.0，**MIT**——以该包的 `package.json` `license` 字段与 `LICENSE` 文件、GitHub main 分支的 `LICENSE` 为准，三处一致；以实际下载到的版本为准）：纯 Rust/WASM 的无头多面体建模引擎（给 AI agent 用的 Blender 轻量替代），**只用于离线生成**家具视觉网格 `home_care_gazebo/models/home_furniture/meshes/*.obj`（见 `home_care_gazebo/README.md` 的“场景建模”）。说明：网格是本仓库自己的 `tools/sculta_models.py` 里的 Sculta-Pipe 脚本定义、再由同一脚本后处理（三角化 / 统一坐标系）后的输出；**仓库不包含 sculta 的源码或二进制，运行场景也不需要 sculta**，只在重新生成网格时由 `npx -y sculta-3d@0.6.0` 临时下载这一个 npm 包（无依赖）。
 - 其它运行依赖（Next.js、React、drizzle-orm、zod、vitest、embedded-postgres）以各自 npm 包的许可证为准。
 
 ## 3D 模型
 
 | 模型 | 来源 | 许可 | 用途 |
 |---|---|---|---|
+| 家具视觉网格 `models/home_furniture/meshes/*.obj`（+ `model.config` / `model.sdf`） | 本仓库脚本生成：`tools/sculta_models.py`（Sculta-Pipe 脚本 + 后处理，离线调用 `sculta-3d` 0.6.0） | 本项目自己的输出，随本项目许可；生成工具 sculta 为 MIT，仓库不含该工具（见上） | home.world 里 9 件家具的 `<visual>`（碰撞仍由 world 里的 `<box>` 负责） |
 | 官方骨骼动画（`walk / stand / sitting / sit_down / talk_a / talk_b .dae`） | Gazebo Classic 11 自带（`/usr/share/gazebo-11/media/models/`） | 随 gazebo11 软件包（Apache-2.0 / BSD 系） | A01 客厅可动老人（actor） |
 | `ElderLadyPatient` → 本仓库 `models/elder_bed/` | Gazebo Fuel 模型，由医护工作区下载到 `~/.gazebo/models/`（原件只读，复制时去掉了网格碰撞、改名为 `elder_bed`）。描述注明：角色由 Autodesk Character Generator 生成，姿势来自 Mixamo | **`model.config` 没有许可字段、作者为空**。本地仿真演示可用；**公开仓库前请先确认许可**，或改为不提交模型、由脚本从 Fuel 下载 | A02 卧室卧床老人 |
 | `MaleVisitorSit` / `FemaleVisitorSit` | 同上 | 同上 | 备用坐姿人物 |

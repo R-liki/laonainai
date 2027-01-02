@@ -3,31 +3,61 @@
 老人不再用圆柱占位:
   - visual=actor_walk  -> Gazebo 官方骨骼动画 <actor>(walk.dae), 按航点轨迹走动, 无碰撞体
   - visual=bed_patient -> <include> models/elder_bed(医护的 ElderLadyPatient 复制件, 仅视觉), 碰撞由床盒子负责
+
+家具外观(默认): tools/sculta_models.py 离线生成的精细网格 models/home_furniture/meshes/<家具>_<部件>.obj,
+每个部件(一种颜色)一个 <visual>, 网格坐标已含相对模型原点的位置, 所以 <visual> 不加 pose。
+`--plain`: 旧的"方块 = 碰撞盒"外观(应急回退)。两种模式的 <collision> / <pose> / 物理参数逐字节相同,
+tools/check_models.py 会核对这一点。改了网格或布局后需要重新 colcon build(install 时拷贝 models/ 与 worlds/)。
 """
 from __future__ import annotations
 
+import argparse
 import math
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import home_layout as L
+import sculta_models as M
 
 OUT = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo/worlds/home.world"
 
 
-def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: float = 0.0, collide=True, visual=True) -> str:
+def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: float = 0.0, collide=True, visual=True,
+         visuals: list[str] | None = None) -> str:
+    """碰撞 + 视觉。visuals=None 时视觉是"同尺寸方块"(旧外观); 给了 visuals(已渲染好的 <visual> 串)就原样拼进去。"""
     col = f"<collision name='c'><geometry>{geom}</geometry></collision>" if collide else ""
-    vis = (f"<visual name='v'><geometry>{geom}</geometry>"
-           f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual>") if visual else ""
+    if visuals is None:
+        vis = (f"<visual name='v'><geometry>{geom}</geometry>"
+               f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual>") if visual else ""
+    else:
+        vis = "".join(visuals)
     return (f"    <model name='{name}'><static>true</static><pose>{x:.3f} {y:.3f} {z:.3f} 0 0 {yaw:.4f}</pose>"
             f"<link name='l'>{col}{vis}</link></model>\n")
 
 
-def actor(e: dict) -> str:
-    """可动老人: 皮肤和动画都用 Gazebo 自带的官方骨骼动画文件; 轨迹由唯一真源的航点表给出, 循环播放。"""
+def mesh_visuals(fid: str) -> list[str]:
+    """家具的精细视觉: 每个部件(一种颜色)一个 <visual>, 引用 model://home_furniture/meshes/<家具>_<部件>.obj。"""
+    d = M.designs()[fid]
+    out = []
+    for part in sorted(d.parts):
+        rgb, spec, _ = d.parts[part]
+        name = d.name(part)
+        if not (M.MESH_DIR / f"{name}.obj").exists():
+            raise SystemExit(f"缺少家具网格 {name}.obj: 先运行 python3 tools/sculta_models.py(或用 --plain 生成方块版)")
+        out.append(M.mesh_visual_xml(name, rgb, spec))
+    return out
+
+
+def actor(e: dict, check_skin: bool = True) -> str:
+    """可动老人: 皮肤和动画都用 Gazebo 自带的官方骨骼动画文件; 轨迹由唯一真源的航点表给出, 循环播放。
+
+    check_skin: 默认检查官方动画文件是否存在(装了 gazebo11 的机器上才有); 云端沙箱离线生成时关掉它
+    (world 里只写路径, 内容与文件是否存在无关, 目标机上运行 Gazebo 时才真正读它)。
+    """
     a = L.ACTORS[e["id"]]
     skin = f"file://{L.ACTOR_SKIN}"
-    if not Path(L.ACTOR_SKIN).exists():
+    if check_skin and not Path(L.ACTOR_SKIN).exists():
         raise SystemExit(f"官方骨骼动画文件不存在: {L.ACTOR_SKIN} (请确认 gazebo11 已安装)")
     t0, x0, y0, yaw0 = a["waypoints"][0]
     wps = "".join(f"<waypoint><time>{t:.3f}</time><pose>{x:.3f} {y:.3f} 0 0 0 {math.radians(yaw):.5f}</pose></waypoint>"
@@ -83,7 +113,8 @@ def mat(rgb: str) -> str:
     return f"<material><ambient>{rgb}</ambient><diffuse>{rgb}</diffuse><specular>0 0 0 1</specular></material>"
 
 
-def main() -> None:
+def build(plain: bool = False, check_assets: bool = True) -> str:
+    """生成 world 文本。plain=True 为旧方块外观; 两种模式只差家具的 <visual>, 其余逐字节相同。"""
     parts = []
     h = L.ROOM["wall_height"]
     for i, b in enumerate(L.obstacle_boxes()[:6]):
@@ -92,16 +123,22 @@ def main() -> None:
     bed_has_patient = any(e.get("visual") == "bed_patient" and e["on_furniture"] == "bed" for e in L.ELDERS)
     for f in L.FURNITURE:
         b = f["box"]
-        # 有卧床老人模型时, 床盒子只留碰撞(雷达/地图/物理一致), 显示交给模型
-        parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2,
-                           box(b[1] - b[0], b[3] - b[2], f["height"]), f["color"], visual=not (f["id"] == "bed" and bed_has_patient)))
+        geom = box(b[1] - b[0], b[3] - b[2], f["height"])
+        if plain:
+            # 有卧床老人模型时, 床盒子只留碰撞(雷达/地图/物理一致), 显示交给模型
+            parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2, geom, f["color"],
+                               visual=not (f["id"] == "bed" and bed_has_patient)))
+        else:
+            # 精细外观: 碰撞原样, 视觉换成网格(床的显示同样交给 elder_bed 模型)
+            parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2, geom, f["color"],
+                               visuals=[] if f["id"] in M.FURNITURE_WITHOUT_MESH else mesh_visuals(f["id"])))
     parts += [movable(it) for it in L.ITEMS if it["enabled"]]
     px, py, pz = L.PILLBOX["pose"]
     parts.append(model("pillbox", px, py, pz, box(*L.PILLBOX["size"]), "0.1 0.4 0.9 1"))
     for e in L.ELDERS:
         visual = e.get("visual", "cylinder")
         if visual == "actor_walk":
-            parts.append(actor(e))
+            parts.append(actor(e, check_assets))
             continue
         if visual == "bed_patient":
             parts.append(bed_patient(e))
@@ -128,10 +165,22 @@ def main() -> None:
              "    <plugin name='state' filename='libgazebo_ros_state.so'><ros><namespace>/sim</namespace></ros><update_rate>10</update_rate></plugin>\n"
              + "".join(parts) + "  </world>\n</sdf>\n")
     ET.fromstring(world)  # XML 合法性
+    return world
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="生成 home.world")
+    ap.add_argument("--plain", action="store_true", help="旧的方块外观(应急回退); 碰撞与物理不变")
+    ap.add_argument("--skip-asset-check", action="store_true",
+                    help="离线生成(云端沙箱没装 Gazebo): 不检查官方骨骼动画文件是否存在; 目标机上不要用")
+    args = ap.parse_args()
+    if args.skip_asset_check:
+        print("[WARN] 跳过官方骨骼动画文件检查(--skip-asset-check): 只是离线生成 world, 不代表目标机上能播放", file=sys.stderr)
+    world = build(plain=args.plain, check_assets=not args.skip_asset_check)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(world)
-    print(f"world with {len(parts)} models -> {OUT}")
+    print(f"world with {len(L.FURNITURE)} furniture ({'方块' if args.plain else '精细网格'}外观) -> {OUT}")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
