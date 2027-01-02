@@ -49,6 +49,11 @@ ros2 run home_care_band band --ros-args -p source:=bleak -p address:=XX:XX:XX:XX
 ros2 topic echo /home/bracelet/health
 ```
 
+- `ros2 launch home_care_band band.launch.py` 不带参数也能起(默认 `source:=fake`)。launch 文件用 `OpaqueFunction` 在**执行时**才按配置值拼 `-p`：
+  空值(如 `address` 默认空串)不传，节点用自己的同名默认值；其余每个参数固定两条 argv：`-p` 与 `name:=value`。
+  9fe60a4 的旧写法把 `LaunchConfiguration` 直接写进 arguments，默认会拼出 `-p` `address:=`，rcl 解析参数覆盖规则时报
+  `Couldn't parse parameter override rule: '-p address:='` 并退出(exit 1)——rcl 只认 `-p`/`--param` 后面紧跟一条 `name:=value`，空值不合法。
+
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `source` | `fake` | `fake`（假数据源）/ `bleak`（真机） |
@@ -119,6 +124,10 @@ cd laonainai && python3 -m pytest -q home_care_ws/src/home_care_band/test     # 
 ```
 
 - `test_gatt.py`、`test_band_source.py`、`test_fake_backend.py`、`test_ble_adapter.py`（asyncio 驱动假后端）、`test_fake_source.py`。
+- `test_band_launch.py`（10 例，不需要 ROS）：用桩 `launch` / `launch_ros` 和按配置值应答的假 context 加载 `band.launch.py`，检查 6 个参数的声明与默认值同节点一致、
+  默认值下没有 `address:=`、`address:=AA:BB` 是紧跟 `-p` 的一条完整规则、每个 `-p` 后面都紧跟一条完整的 `name:=value`、import 的名字都是 Humble 导出的、
+  桩 `LaunchConfiguration.perform` 对没声明的名字抛 `SubstitutionFailure`（同 Humble）。
+  把 launch 文件换回 9fe60a4 的写法时 3 例变红（`['--ros-args', '-p', 'source:=fake', '-p', 'address:=', ...]`）。
 - 端到端（**会清空业务数据**，需要后端在跑；假数据源 → merger → JSON → 标准库 HTTP POST）：
   `python3 home_care_ws/src/home_care_band/test/run_fake_band.py http://127.0.0.1:3000`
 
@@ -126,7 +135,7 @@ cd laonainai && python3 -m pytest -q home_care_ws/src/home_care_band/test     # 
 
 1. **真机蓝牙**：本机没有蓝牙、没装 bleak。`ble_adapter.py` 按 bleak ≥ 0.19 的接口（`services` 属性、`start_notify(特征或UUID, 回调)`、回调 `(characteristic, bytearray)`、`is_connected`、`read_gatt_char`）编写，只做过静态自查 + 假后端单测。第一次上真机要看：能否连上、三个特征是否都订阅成功、回调是否按预期触发、断连后 `is_connected` 是否及时变 False。
 2. **手环是否开放标准 GATT**：多数消费级手环不开放，要先确认手环型号实现了 0x180D / 0x1822 / 0x180F，否则需要私有协议适配（不在本包范围）。
-3. **rclpy 节点与 launch 文件**：本机只做了语法检查（`py_compile` / `compileall`），没有实际运行。参数请写成小数（如 `rate_hz:=2.0`）。
+3. **rclpy 节点与 launch 文件**：节点代码本机只做了语法检查（`py_compile` / `compileall`），没有实际运行；launch 文件有结构单测 `test_band_launch.py`（桩模块，未在 ROS 里运行）。目标机上 `ros2 launch home_care_band band.launch.py` 应直接起来，`ros2 run ... --ros-args -p address:=...` 同样可用。参数请写成小数（如 `rate_hz:=2.0`）。
 4. 端到端脚本 `run_fake_band.py` 未在本机运行（本次任务要求不启动后端）。
 
 ## 隐私边界
