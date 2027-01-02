@@ -291,6 +291,7 @@ export interface EngineState {
   faults: Faults;
   schedules: MedSchedule[];
   firedSchedules: string[];
+  deferredSchedules: { key: string; since: number; elderId: string | null }[]; // 到点时同一老人还有未完成的服药提醒: 排队等它结束后补发(elderId 供计划被删后仍能通知到人)
   escalatedMeds: { taskId: string; elderId: string; scheduleId: string | null; at: number }[];
   person: PersonState | null;
   recentNotify: Record<string, number>;

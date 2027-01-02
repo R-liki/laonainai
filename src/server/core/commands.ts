@@ -9,13 +9,17 @@ import { CANNED, type ChatOutcome } from "./llm/chat";
 import { evaluateStrategy, presetStrategy } from "./llm/grasp_planner";
 import { checkSpeakable } from "./llm/speech_safety";
 import { isCriticalIntent, type VoicePlan } from "./llm/types";
-import { ackMed, createMedTask } from "./tasks/medication";
+import { ackMed, createMedTask, dropDeferred } from "./tasks/medication";
 import { confirmFetch, createFetchTask, itemTaken } from "./tasks/fetch";
 import { createPatrolTask } from "./tasks/patrol";
 import { STATE_VERSION, type ActionResult, type Alert, type BandMode, type CommandResult, type EngineState, type GraspStrategy, type Monitor, type PersonState, type Rules } from "./types";
 import { INTENTS, isEcho, parseIntent, type Parsed } from "./voice";
 
 export const MANUAL_EPOCH = Date.parse("2027-01-05T09:00:00+08:00");
+
+/** 还没结束、老人仍可就其回答的健康告警: 询问中, 或已升级(不论升级后答过没有)。已升级的告警仍是同一件事:
+ *  老人再说"需要 / 不舒服 / 我没事"都记在它名下, 不另起一条呼叫帮助(否则同一件事会有两条告警、两条呼叫)。 */
+const openVital = (e: Engine) => Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || a.state === "escalated"));
 
 export function initialState(run: number, mode: "realtime" | "manual", wall: number): EngineState {
   const [x, y, yaw] = waypoint("P0").pose;
@@ -28,7 +32,7 @@ export function initialState(run: number, mode: "realtime" | "manual", wall: num
     bracelets: { A01: band("A01"), A02: band("A02") }, monitors: { A01: monitor("A01"), A02: monitor("A02") },
     alerts: {}, emergencyCalls: {}, tasks: {}, activeTaskId: null,
     faults: { navFail: 0, detectFail: 0, graspFail: 0, arrivalErrorM: null, arrivalErrorDeg: null, arrivalErrorTimes: 0 },
-    schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], escalatedMeds: [], person: null,
+    schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], deferredSchedules: [], escalatedMeds: [], person: null,
     recentNotify: {}, recentSays: [], vitalSavedAt: {}, waveGreetedAt: 0,
   };
 }
@@ -84,8 +88,10 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
     e.say(message);
     return { ok, message, code, intent: p.intent };
   };
-  const open = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || (a.state === "escalated" && !a.elderResponded)));
+  // 询问中 / 已升级(不论升级后答过没有)的告警: 老人说"需要 / 不舒服 / 我没事"都记在它名下, 不另起一条呼叫帮助
+  const open = openVital(e);
   const pending = open.filter((a) => a.state === "pending_confirm");
+  const escalatedOpen = open.filter((a) => a.state === "escalated");
   // 老人还可以回答"需要/不需要"的告警(已说过不需要的也允许改口)
   const answerable = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || a.state === "declined"));
   const active = e.activeTask();
@@ -115,8 +121,10 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
       const a = pickOne();
       if (a === "ambiguous") return reply(false, "现在有两条健康提醒, 为避免弄错, 请告诉我编号或在屏幕上按。", "ambiguous");
       if (a) return withIntent(respondHelp(e, a.id, "need_help", "voice"));
-      const escalated = open.find((x) => x.state === "escalated");
-      if (escalated && wants120) return withIntent(respondHelp(e, escalated.id, "need_help", "voice"));
+      // 已升级的告警(答过"需要"或沉默超时): 仍是同一件事, 走告警的回答路径 —— 有进行中的呼叫不重复拨号, 只记时间线 + 通知;
+      // 不另起一条呼叫帮助(修前不带"120"的"需要"会另起一条, 同一件事出现两条告警、两条呼叫)
+      if (escalatedOpen.length > 1) return reply(false, "现在有两条健康提醒, 为避免弄错, 请告诉我编号或在屏幕上按。", "ambiguous");
+      if (escalatedOpen.length === 1) return withIntent(respondHelp(e, escalatedOpen[0].id, "need_help", "voice"));
       return { ...raiseHelp(e, null, "语音: 请求帮助", wants120), intent: p.intent };
     }
     case "decline_help": {
@@ -182,9 +190,9 @@ export function handleVoicePlan(e: Engine, input: string, plan: VoicePlan | null
   }
 }
 
-/** 老人表示不舒服: 没有未结束告警 -> 主动呼叫(只通知家属, 不拨 120); 有 -> 所有未回应告警立即升级(宁可多通知)。 */
+/** 老人表示不舒服: 没有未结束告警 -> 主动呼叫(只通知家属, 不拨 120); 有 -> 询问中的立即升级, 已升级的(答过与否)再通知一次家属(宁可多通知, 不另起呼叫)。 */
 function elderUnwell(e: Engine, note: string): CommandResult {
-  const open = Object.values(e.s.alerts).filter((a) => a.type === "vital_abnormal" && (a.state === "pending_confirm" || (a.state === "escalated" && !a.elderResponded)));
+  const open = openVital(e);
   if (!open.length) return raiseHelp(e, null, note);
   for (const a of open) {
     if (a.state === "pending_confirm") escalate(e, a, "elder_unwell");
@@ -243,7 +251,10 @@ export function taskCommand(e: Engine, c: TaskCommand): CommandResult {
 export function triggerMed(e: Engine, elderId: string, scheduleId?: string): CommandResult {
   const sch = e.s.schedules.find((s) => s.elderId === elderId && (!scheduleId || s.id === scheduleId));
   if (!sch) return { ok: false, code: "not_found", message: "没有匹配的服药计划" };
-  return createMedTask(e, sch, "manual");
+  const r = createMedTask(e, sch, "manual");
+  // 手动已经把这一剂提醒到了: 它的排队项作废, 不再补发(否则同一剂药会提醒两次)
+  if (r.ok) dropDeferred(e, sch.id);
+  return r;
 }
 
 export function setBand(e: Engine, mode: BandMode | "recover", deviceId: string): CommandResult {

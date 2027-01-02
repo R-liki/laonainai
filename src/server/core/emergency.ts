@@ -16,8 +16,11 @@ const simulated: EmergencyCallProvider = {
 
 export const emergencyCallProvider: EmergencyCallProvider = simulated;
 
-/** 触发紧急呼叫(记录 + 事件)。调用方已确定老人意愿(需要)或沉默超时。 */
+/** 触发紧急呼叫(记录 + 事件)。调用方已确定老人意愿(需要)或沉默超时。
+ *  同一告警同时只保留一条进行中的呼叫: 上一条仍是 triggered 时不再新建(重复的"沉默超时" / 再次答"需要"不会重复拨号), 直接返回那一条。 */
 export function triggerEmergencyCall(e: Engine, a: Alert, trigger: EmergencyCall["trigger"], channels: EmergencyCall["channels"], note = ""): EmergencyCall {
+  const live = a.emergencyCallId ? e.s.emergencyCalls[a.emergencyCallId] : undefined;
+  if (live?.status === "triggered") return live;
   const call: EmergencyCall = {
     id: e.nextId("call"), alertId: a.id, elderId: a.elderId, deviceId: a.deviceId, trigger, channels,
     status: "triggered", createdAt: e.now, resolvedAt: null, resolvedBy: null, note,

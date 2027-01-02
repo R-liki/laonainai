@@ -3,7 +3,7 @@
 //   需要 → 立即通知 + 呼叫; 不需要 → declined(不联系, 机器人继续任务); 我没事 → confirmed;
 //   沉默 → ackTimeoutS 后进入拨号倒计时(helpCountdownS), 仍无回应 → 通知家属 + 拨打 120。
 import type { Engine } from "./engine";
-import { describeChannels, triggerEmergencyCall } from "./emergency";
+import { describeChannels, resolveEmergencyCall, triggerEmergencyCall } from "./emergency";
 import { describeLocation } from "./layout";
 import type { AckSource, Alert, CommandResult, DeviceIssue, Monitor, Sample, Severity } from "./types";
 
@@ -129,7 +129,9 @@ export function processSample(e: Engine, sample: Sample) {
 
   if (alert.signalLost && sustained) {
     alert.signalLost = false;
-    if (alert.state === "handled") {
+    if (alert.state === "handled" || alert.state === "escalated") {
+      // 已处理 / 已升级(家属已收到通知, 可能已呼叫): 掉线恢复后只补一条提示, 绝不重新询问 ——
+      // 已升级的告警若再走一遍"询问 → 没人回答 → 倒计时 → 拨号", 会建第二条呼叫、再拨一次 120
       e.alertChanged(alert, "signal_restored_still_abnormal", {});
       sendAlertNotice(e, alert, "warning", "手环恢复在线, 读数仍异常");
     } else if (alert.state === "declined") softReask(e, alert, "signal_restored_still_abnormal");
@@ -282,15 +284,26 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
       a.ackSource = source;
       e.alertChanged(a, "confirmed", { source });
       e.say("好嘞, 我记下了, 会继续留意读数。");
-    } else if (a.state === "escalated" && !a.elderResponded) {
+    } else if (a.state === "escalated") {
+      // 老人升级后才回应(不管升级后是否答过"需要"): 记时间线 + 通知家属; 呼叫不因此撤销
+      const first = !a.elderResponded;
       a.elderResponded = true;
-      a.ackedAt = e.now;
+      a.ackedAt ??= e.now;
       a.ackSource = source;
-      e.alertChanged(a, "elder_responded_after_escalation", { source });
+      e.alertChanged(a, "elder_responded_after_escalation", { source, again: !first });
       sendAlertNotice(e, a, "info", "老人已回应");
     } else return { ok: false, code: "conflict", message: `告警当前状态为 ${a.state}, 无需重复确认` };
   } else {
     if (a.state === "handled") return { ok: false, code: "conflict", message: "该告警已处理" };
+    const call = a.emergencyCallId ? e.s.emergencyCalls[a.emergencyCallId] : undefined;
+    if (call?.status === "triggered") {
+      // 关联呼叫还在拨号: "标记已处理"与家属点"我已处理"是同一件事 —— 呼叫与告警一起收尾, 不留一条仍在拨号的记录
+      // (通知状态由 resolveEmergencyCall 写一次, 这里不再重复)
+      const r = resolveEmergencyCall(e, call.id, "handled", source, "告警标记已处理");
+      if (a.type === "call_help") closeAlert(e, a, "closed", "护理端已处理");
+      if (then === "cancel") e.cancelNonEmergency("告警处理后按要求取消");
+      return { ...r, message: "已记录", alertId, state: a.state, callId: call.id };
+    }
     a.state = "handled";
     a.ackedAt ??= e.now;
     a.ackSource = source;
@@ -303,7 +316,8 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
 }
 
 export function raiseHelp(e: Engine, elderId: string | null, note: string, call120 = false): CommandResult {
-  const open = Object.values(e.s.alerts).find((a) => a.type === "call_help" && a.elderId === elderId);
+  // 已处理的呼叫帮助不算"未处理"(它由下一步的 tickAlerts 收尾移除; 手动时钟下可能还挂在列表里)
+  const open = Object.values(e.s.alerts).find((a) => a.type === "call_help" && a.elderId === elderId && a.state !== "handled");
   if (open) {
     e.say("已经通知过家属和护理端了。", "urgent");
     return { ok: true, message: "已有未处理的呼叫, 未重复通知", alertId: open.id };
@@ -333,11 +347,24 @@ export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "d
   if (answer === "ok") return ackAlert(e, alertId, source);
   if (answer === "need_help") {
     if (a.state === "escalated") {
-      if (!a.emergencyCallId || e.s.emergencyCalls[a.emergencyCallId]?.status !== "triggered") {
-        triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
+      // 老人再次回答"需要": 记时间线 + 通知; 没有进行中的呼叫才新建(有的话不重复拨号)
+      const live = a.emergencyCallId ? e.s.emergencyCalls[a.emergencyCallId] : undefined;
+      const liveOn = live?.status === "triggered";
+      a.elderResponded = true;
+      a.ackedAt ??= e.now;
+      a.ackSource = source;
+      if (!liveOn) {
+        const call = triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
+        e.alertChanged(a, "elder_reiterated_need", { source, callId: call.id });
+        sendAlertNotice(e, a, "emergency", "老人再次要求联系家属并拨打 120", { emergencyCallId: call.id, channels: call.channels, callTrigger: call.trigger });
+        e.screen(`已通知家里人 · 正在拨打 120`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
         e.say("好嘞, 正在为您呼叫家里人和拨打急救电话。", "urgent");
-      } else e.say("已经在联系了, 请稍等。", "urgent");
-      return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state };
+        return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state, callId: call.id };
+      }
+      e.alertChanged(a, "elder_reiterated_need", { source, callId: live!.id });
+      sendAlertNotice(e, a, "emergency", "老人再次表示需要帮助", { emergencyCallId: live!.id, channels: live!.channels, callTrigger: live!.trigger, existingCall: true });
+      e.say("已经在联系了, 请稍等。", "urgent");
+      return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state, callId: live!.id };
     }
     if (a.state !== "pending_confirm" && a.state !== "declined") return { ok: false, code: "conflict", message: `告警当前状态为 ${a.state}, 不能再回答` };
     a.elderResponded = true;
@@ -375,6 +402,12 @@ export const robotCanContinue = (a: Alert | undefined) => !a || a.elderResponded
 export function tickAlerts(e: Engine) {
   for (const a of Object.values(e.s.alerts)) {
     const r = e.s.rules;
+    // 呼叫帮助已被家属 / 护理经呼叫记录那条路"已处理"(resolveEmergencyCall 只把告警标为 handled): 下一步就收尾移出未结束列表。
+    // 呼叫帮助没有"读数恢复"这条收尾路径, 不处理的话会永远挂着: 红灯不灭, 老人此后再也呼不出新的帮助
+    if (a.type === "call_help" && a.state === "handled") {
+      closeAlert(e, a, "closed", "呼叫已处理");
+      continue;
+    }
     if (a.state === "pending_confirm") {
       const waited = e.now - a.promptedAt;
       if (a.helpPhase === "countdown") {

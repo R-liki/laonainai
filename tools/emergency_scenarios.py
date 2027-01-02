@@ -200,6 +200,53 @@ def scenario_7_normal_24h(api: Api):
     record("7", "正常数据 24 h 模拟: 0 告警 0 呼叫 0 紧急通知(误拨 0 次)", ok, f"告警 {len(alerts)}, 呼叫 {len(calls)}, 紧急通知 {len(notes)}")
 
 
+def scenario_8_no_duplicate_calls(api: Api):
+    """VM 实测回归(F2 / F5): 已升级的告警掉线再恢复不重复呼叫; 再答"需要"不重复拨号但留痕; 标记已处理与呼叫一起收尾。"""
+    reset(api)
+    raise_alert(api)
+    api.until(lambda s: s["alerts"][0]["state"] == "escalated", 30)  # 沉默 → 呼叫(silent)
+    first = api.calls()[0]
+    api.call("sim/band", {"mode": "offline", "device_id": "A01"})
+    api.step(6)
+    lost = api.alert().get("signalLost")
+    api.call("sim/band", {"mode": "mild", "device_id": "A01"})
+    api.step(40)  # 够再走一遍"询问 15 s + 倒计时 10 s"
+    a = api.alert()
+    ok1 = lost is True and a["state"] == "escalated" and a.get("helpPhase") is None and len(api.calls()) == 1 and a.get("emergencyCallId") == first["callId"] and len(api.notifications("emergency")) == 1
+    record("8a", "已升级的告警掉线再恢复(仍异常) → 不重新询问, 不重复呼叫 / 拨 120", ok1,
+           f"掉线标记 {lost}, 状态 {a['state']}, 呼叫 {len(api.calls())} 条, 告警关联呼叫 {a.get('emergencyCallId')}, 紧急通知 {len(api.notifications('emergency'))} 条")
+    # 8b 再答"需要": 呼叫进行中 → 不新建, 记时间线 + 通知
+    n_before = len(api.notifications("emergency"))
+    r = api.call("health/respond", {"alert_id": a["alertId"], "answer": "need_help", "source": "voice"})
+    api.step(1)
+    evs = [e["event"] for e in api.call(f"alerts/{a['alertId']}").get("timeline", [])]
+    n_after = len(api.notifications("emergency"))
+    ok2 = r.get("ok") and len(api.calls()) == 1 and "elder_reiterated_need" in evs and n_after == n_before + 1
+    record("8b", "已升级(呼叫进行中)再答\"需要\" → 不重复拨号, 记时间线与通知", ok2, f"呼叫 {len(api.calls())} 条, 时间线含 elder_reiterated_need={('elder_reiterated_need' in evs)}, 紧急通知 {n_before} → {n_after}")
+    # 8c 家属先停止呼叫, 老人再答"需要" → 新建一条呼叫(旧的那条已结束)
+    api.call(f"emergency/{first['callId']}/ack", {"action": "cancel", "source": "family"})
+    r = api.call("health/respond", {"alert_id": a["alertId"], "answer": "need_help", "source": "voice"})
+    new_calls = [c for c in api.calls() if c["callId"] != first["callId"]]
+    ok3 = r.get("ok") and len(api.calls()) == 2 and new_calls[0]["trigger"] == "accepted" and new_calls[0]["status"] == "triggered"
+    record("8c", "呼叫被家属停止后再答\"需要\" → 新建一条呼叫", ok3, f"呼叫 {len(api.calls())} 条, 新建 {new_calls[0]['trigger']}/{new_calls[0]['status'] if new_calls else '-'}")
+    # 8d 护理端"标记已处理" → 关联呼叫一起收尾
+    r = api.call("health/ack", {"alert_id": a["alertId"], "source": "caregiver"})
+    live = next(c for c in api.calls() if c["callId"] == new_calls[0]["callId"])  # 重新取(8c 里的对象是旧的)
+    ok4 = r.get("ok") and live["status"] == "handled" and api.alert()["state"] == "handled"
+    record("8d", "护理端标记已处理 → 呼叫与告警一起收尾", ok4, f"呼叫 {live['status']}, 告警 {api.alert()['state']}")
+    # 8e 确认后仍异常升级(只通知)后再答"需要" → 新建呼叫 + 通知
+    reset(api)
+    raise_alert(api)
+    api.call("voice", {"text": "我没事"})
+    api.step(70)
+    st = api.alert()["state"]
+    c_before = len(api.calls())
+    r = api.call("health/respond", {"alert_id": api.alert()["alertId"], "answer": "need_help", "source": "voice"})
+    n = len(api.notifications("emergency"))
+    ok5 = st == "escalated" and c_before == 0 and r.get("ok") and len(api.calls()) == 1 and n == 2
+    record("8e", "确认后仍异常升级(只通知)后再答\"需要\" → 新建呼叫并通知", ok5, f"升级时呼叫 {c_before} → 现 {len(api.calls())} 条, 紧急通知 {n} 条")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:3000")
@@ -215,6 +262,7 @@ def main() -> int:
     scenario_5_family(api)
     scenario_6_two_elders(api)
     scenario_7_normal_24h(api)
+    scenario_8_no_duplicate_calls(api)
     api.call("reset", {"clock": "realtime"})
     passed = sum(1 for r in RESULTS if r[2] == "PASS")
     lines = ["# 紧急联系先问老人 · 场景记录(后端引擎, 手动时钟)", "", f"日期: {datetime.now().strftime('%Y-%m-%d %H:%M')}  通过 {passed}/{len(RESULTS)}", "",

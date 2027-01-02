@@ -5,7 +5,7 @@ import { processSample, tickAlerts } from "./health";
 import { waypoint } from "./layout";
 import { planNav, poseAt } from "./nav";
 import { handlers } from "./tasks";
-import { createMedTask } from "./tasks/medication";
+import { createMedTask, deferSchedule, releaseDeferredSchedules, sameScheduleOpen } from "./tasks/medication";
 import type { ActionKind, ActionResult, Alert, EngineState, Effect, Notification, RobotAction, Task, TaskData, TaskKind } from "./types";
 import { speechRisk } from "./voice";
 
@@ -299,11 +299,16 @@ export class Engine {
       const [h, m] = sch.time.split(":").map(Number);
       const late = minutes - (h * 60 + m);
       const key = `${local.toISOString().slice(0, 10)}:${sch.id}`;
-      if (late >= 0 && late < 5 && !this.s.firedSchedules.includes(key)) {
-        this.s.firedSchedules = [...this.s.firedSchedules.slice(-99), key];
-        createMedTask(this, sch, "schedule");
+      if (late >= 0 && late < 5 && !this.s.firedSchedules.includes(key) && !this.s.deferredSchedules?.some((d) => d.key === key)) {
+        const r = createMedTask(this, sch, "schedule");
+        const markFired = () => void (this.s.firedSchedules = [...this.s.firedSchedules.slice(-99), key]);
+        // 只有真的排上了才记"已发"; 挡路的是同一剂的提醒(到点前手动触发过)也视为已发 —— 否则它结束后会再补发一次, 同一剂药提醒两遍。
+        // 排不上(同一老人还有别的未完成提醒)就排队, 等它结束后补发, 不再静默丢弃
+        if (r.ok || r.code !== "conflict" || sameScheduleOpen(this, r, sch.id)) markFired();
+        else deferSchedule(this, sch, key);
       }
     }
+    releaseDeferredSchedules(this);
     for (const t of this.openTasks("med_remind")) {
       if (t.status !== "running" && !t.data.windowStart && !t.data.delayNotified && this.now - t.createdAt >= this.s.rules.medDeliveryDeadlineS * 1000) {
         t.data.delayNotified = true;
