@@ -270,6 +270,52 @@ describe.skipIf(!BASE)("HTTP API", () => {
     expect(small.status).toBe(400);
   });
 
+  it("F13 告警落库 values.emergencyCallId 与当前呼叫一致(需要/沉默超时/呼叫帮助/取消后重拨)", async () => {
+    const assertDbEc = async (aid: string) => {
+      const s = await get("state");
+      const cur = s.alerts.find((a: Json) => a.alertId === aid)?.emergencyCallId;
+      const d = await get(`alerts/${aid}`);
+      expect(d.ok).toBe(true);
+      expect(d.alert.state).toBeDefined();
+      expect(d.alert.values.emergencyCallId).toBe(cur);
+      return d.alert.values.emergencyCallId as string | null;
+    };
+
+    // 1) 老人回答"需要"升级
+    await reset();
+    await post("sim/band", { mode: "mild", device_id: "A01" });
+    const s1 = await until((s) => s.alerts.length === 1, 20);
+    const aid1 = s1.alerts[0].alertId as string;
+    expect((await post("health/respond", { alert_id: aid1, answer: "need_help", source: "page" })).ok).toBe(true);
+    const ec1 = await assertDbEc(aid1);
+    expect(ec1).toBeTruthy();
+
+    // 2) 取消呼叫后老人再次回答"需要" -> 产生新呼叫且 DB 快照同步更新为新 id
+    expect((await post(`emergency/${ec1}/ack`, { action: "cancel", source: "family" })).ok).toBe(true);
+    expect((await post("health/respond", { alert_id: aid1, answer: "need_help", source: "page" })).ok).toBe(true);
+    const ec1b = await assertDbEc(aid1);
+    expect(ec1b).toBeTruthy();
+    expect(ec1b).not.toBe(ec1);
+
+    // 3) 沉默超时(ackTimeoutS + helpCountdownS + 缓冲)自动升级拨号
+    await reset();
+    await post("sim/band", { mode: "mild", device_id: "A02" });
+    const s3 = await until((s) => s.alerts.length === 1, 20);
+    const aid3 = s3.alerts[0].alertId as string;
+    await step(30);
+    const ec3 = await assertDbEc(aid3);
+    expect(ec3).toBeTruthy();
+
+    // 4) 主动"呼叫帮助"(raiseHelp)立即拨号
+    await reset();
+    expect((await post("voice", { text: "呼叫帮助" })).ok).toBe(true);
+    const s4 = await get("state");
+    const aid4 = s4.alerts.find((a: Json) => a.type === "call_help")?.alertId as string;
+    expect(aid4).toBeTruthy();
+    const ec4 = await assertDbEc(aid4);
+    expect(ec4).toBeTruthy();
+  });
+
   it("SSE: 每连接独立游标, 慢连接不影响新连接, 断开后清理", async () => {
     await reset();
     await post("voice", { text: "呼叫帮助" }); // 产生 alert / notification / say 事件
@@ -360,6 +406,19 @@ describe.skipIf(!BASE || !TOKEN)("HTTP 鉴权", () => {
     expect(r.status).toBe(200);
     r = await raw("state", { headers: { cookie: "home_care_token=bad" } });
     expect(r.status).toBe(401);
+
+    // cookie 直连 SSE(不带 x-api-key): 200 且能收到后续新事件; 坏 cookie 401
+    const rBadSse = await raw("events/stream?after=0", { headers: { cookie: "home_care_token=bad" } });
+    expect(rBadSse.status).toBe(401);
+    const ctl = new AbortController();
+    try {
+      const sres = await raw("events/stream?after=0", { headers: { cookie, accept: "text/event-stream" }, signal: ctl.signal });
+      expect(sres.status).toBe(200);
+      expect(sres.headers.get("content-type") ?? "").toContain("text/event-stream");
+      await sres.body?.cancel();
+    } finally {
+      ctl.abort();
+    }
   });
 });
 

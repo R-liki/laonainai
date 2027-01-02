@@ -234,17 +234,23 @@ export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" |
   for (const f of e.fx.slice(before)) if (f.t === "notification") trackAlertNotification(a, f.n.kind, f.n.id);
 }
 
+/** 紧急呼叫建立后补发告警快照: store.ts 按 alertId 去重 upsert(取最后一帧), 不改 alert_events 时间线与 SSE 事件数。 */
+function syncAlertSnapshot(e: Engine, a: Alert) {
+  e.fx.push({ t: "alert", alert: structuredClone(a) });
+}
+
 export function escalate(e: Engine, a: Alert, reason: string) {
   a.state = "escalated";
   a.escalatedAt = e.now;
   a.helpPhase = null;
   a.countdownEndsAt = null;
   a.values.durationS = Math.round((e.now - a.startedAt) / 1000);
-  e.alertChanged(a, "escalated", { reason });
   // 紧急呼叫只在"老人明确需要"或"沉默超时(且开启了拨号)"时触发; 老人表示不舒服 / 确认后仍异常只通知家属
+  // 先建呼叫再写 escalated 快照, 保证落库 alerts.values.emergencyCallId 与本次呼叫一致(F13)
   let call: ReturnType<typeof triggerEmergencyCall> | null = null;
   if (reason === "elder_requested") call = triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
   else if (reason === "no_response" && e.s.rules.call120OnSilence && a.type === "vital_abnormal") call = triggerEmergencyCall(e, a, "silent", ["family", "120"], "老人未回应");
+  e.alertChanged(a, "escalated", { reason, ...(call ? { emergencyCallId: call.id } : {}) });
   sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : reason === "elder_requested" ? "老人要求联系家属并拨打 120" : "健康异常未确认", call ? { emergencyCallId: call.id, channels: call.channels, callTrigger: call.trigger } : {});
   if (call) {
     e.screen(`已${describeChannels(call.channels)}`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
@@ -324,6 +330,7 @@ export function raiseHelp(e: Engine, elderId: string | null, note: string, call1
   // 老人主动呼叫 = 明确需要帮助: 记一条呼叫记录(默认只通知家属; 明确要求打 120 的才含 120)
   const channels: EmergencyCall["channels"] = call120 ? ["family", "120"] : ["family"];
   triggerEmergencyCall(e, a, "accepted", channels, note);
+  syncAlertSnapshot(e, a);
   e.say(`好的, 已经帮您${describeChannels(channels, true)}。`, "urgent");
   ensureEmergencyTask(e, a);
   return { ok: true, message: "已通知家属/护理端", alertId: a.id };
@@ -339,6 +346,7 @@ export function respondHelp(e: Engine, alertId: string, answer: "need_help" | "d
     if (a.state === "escalated") {
       if (!a.emergencyCallId || e.s.emergencyCalls[a.emergencyCallId]?.status !== "triggered") {
         triggerEmergencyCall(e, a, "accepted", ["family", "120"], "老人回答: 需要");
+        syncAlertSnapshot(e, a);
         e.say("好的, 正在为您联系家里人和拨打急救电话。", "urgent");
       } else e.say("已经在联系了, 请稍等。", "urgent");
       return { ok: true, message: "已联系家属并拨打 120", alertId, state: a.state };
