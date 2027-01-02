@@ -10,7 +10,7 @@
       <visual name="visual">
         <geometry>
           <mesh>
-            <uri>model://elder_bed/meshes/ElderFemale.obj</uri>
+            <uri>model://elder_bed/meshes/ElderFemale_refined.obj</uri>
           </mesh>
         </geometry>
       </visual>

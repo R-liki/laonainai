@@ -4,7 +4,8 @@
 
 > **真值变更与复测口径**
 > - `docs/evidence/*` 是历史实测记录, **只读、永不覆盖**; 参数变更后的复测结果另存新文件并带日期后缀(如 `gazebo_acceptance_2027-01-05.txt`), 旧证据保留备查。
-> - 本分支已应用、待 Ubuntu/Gazebo 复测的真值 / 行为参数变更: 相机分辨率 640×480; `walk.dae` 改由 `start_all.sh` 运行时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`(及 install share 同名目录, 不入库); Nav2 `inflation_radius` 0.40→0.30。机械臂节拍仅参数化, 默认值与原值完全一致(不影响既有轨迹口径, 但同样建议复测确认)。
+> - 本分支已应用、待 Ubuntu/Gazebo 复测的真值 / 行为参数变更: 相机分辨率 640×480; `walk.dae` 改由 `start_all.sh` 运行时从 `/usr/share/gazebo-11/media/models/` 的官方源做蒙皮细分并生成到 `models/elder_actor/`(及 install share 同名目录, 不入库); Nav2 `inflation_radius` 0.40→0.30。机械臂节拍仅参数化, 默认值与原值完全一致(不影响既有轨迹口径, 但同样建议复测确认)。
+> - 视觉模型精细化已应用：36 个家居/机器人网格共 74,210 三角面，卧床 30,664 三角面，可动老人 62,508 三角面。已通过网格/UV/AABB、逐 link 视觉包围盒、碰撞/关节基线和骨骼/动画静态校验；OGRE 材质、真实光照、动画穿模、相机帧率、导航与取物仍待 Ubuntu/Gazebo 复测。CPU 预览 `visual_models_preview.png` 不是 Gazebo 实测截图。
 > - 变更后, 受影响指标在重测完成前一律标「待 Ubuntu/Gazebo 复测」, 表中旧值作为**变更前实测**保留: 相机帧率、ArUco 识别、导航到达 / 到位误差 / 巡检圈时、取物成功率、actor 动画。
 > - 不受 Gazebo 参数变更影响的结论(后端引擎/接口测试、紧急联系场景 9/9、家属端页面 8/8、24 h 误拨 0 次等)可继续引用; 自动化测试当前实测数为 **vitest 143/143、pytest 15/15**(见文末「2027-01-02 复审加固实测」)。
 

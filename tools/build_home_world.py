@@ -13,12 +13,22 @@ from pathlib import Path
 import home_layout as L
 
 OUT = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo/worlds/home.world"
+VISUAL_ROOT = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo/models/home_visuals/meshes"
+VISUAL_MODELS = {f["id"] for f in L.FURNITURE if f["id"] != "bed"} | {f"wall_{i}" for i in range(6)} | {"pillbox"}
+
+
+def mesh_geometry(name: str) -> str:
+    if not (VISUAL_ROOT / f"{name}.obj").is_file():
+        raise SystemExit(f"视觉网格缺失: {VISUAL_ROOT / (name + '.obj')} (先运行 tools/build_visual_assets.py)")
+    return f"<mesh><uri>model://home_visuals/meshes/{name}.obj</uri></mesh>"
 
 
 def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: float = 0.0, collide=True, visual=True) -> str:
     col = f"<collision name='c'><geometry>{geom}</geometry></collision>" if collide else ""
-    vis = (f"<visual name='v'><geometry>{geom}</geometry>"
-           f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material></visual>") if visual else ""
+    visual_geom = mesh_geometry(name) if name in VISUAL_MODELS else geom
+    vis = (f"<visual name='v'><geometry>{visual_geom}</geometry>"
+           + ("" if name in VISUAL_MODELS else f"<material><ambient>{color}</ambient><diffuse>{color}</diffuse></material>")
+           + "</visual>") if visual else ""
     return (f"    <model name='{name}'><static>true</static><pose>{x:.3f} {y:.3f} {z:.3f} 0 0 {yaw:.4f}</pose>"
             f"<link name='l'>{col}{vis}</link></model>\n")
 
@@ -57,14 +67,13 @@ def movable(it: dict) -> str:
     x, y, z = it["pose"]
     lx, ly, h = it["size"]
     m = it["mass_kg"]
-    rgb = {"黑色": "0.12 0.12 0.12 1", "蓝色": "0.1 0.3 0.8 1"}.get(it["color_name"], "0.8 0.85 0.95 1")
     geom = f"<cylinder><radius>{lx / 2:.4f}</radius><length>{h}</length></cylinder>" if it["round"] else box(lx, ly, h)
     i = [m / 12 * v for v in (ly * ly + h * h, lx * lx + h * h, lx * lx + ly * ly)]
     s = (f"    <model name='{it['id']}'><pose>{x:.4f} {y:.4f} {z + 0.001:.4f} 0 0 {math.radians(it['yaw_deg']):.5f}</pose><link name='l'>"
          f"<inertial><mass>{m}</mass><inertia><ixx>{i[0]:.3e}</ixx><iyy>{i[1]:.3e}</iyy><izz>{i[2]:.3e}</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>"
          f"<collision name='c'><geometry>{geom}</geometry><surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>"
          f"<contact><ode><kp>100000</kp><kd>10</kd><min_depth>0.0002</min_depth><max_vel>0.05</max_vel></ode></contact></surface></collision>"
-         f"<visual name='v'><geometry>{geom}</geometry>{mat(rgb)}</visual>")
+         f"<visual name='v'><geometry>{mesh_geometry(it['id'])}</geometry></visual>")
     size = L.MARKER_SIZE.get(it["id"])
     if size:
         cell = size / 6
@@ -117,14 +126,14 @@ def main() -> None:
              "<sdf version='1.6'>\n  <world name='home'>\n"
              "    <physics type='ode'><max_step_size>0.001</max_step_size><real_time_update_rate>1000</real_time_update_rate>"
              "<ode><solver><type>quick</type><iters>60</iters><sor>1.3</sor></solver></ode></physics>\n"
-             "    <scene><ambient>0.7 0.7 0.7 1</ambient><shadows>false</shadows></scene>\n"
+             "    <scene><ambient>0.38 0.38 0.38 1</ambient><shadows>true</shadows></scene>\n"
              # 打开 GUI 时的初始机位: 从南侧上方俯瞰整套 7m×5m 户型(默认机位会贴在墙边什么也看不到)
              "    <gui fullscreen='0'><camera name='user_camera'><pose>3.5 -2.0 4.2 0 0.72 1.5708</pose>"
              "<view_controller>orbit</view_controller><projection_type>perspective</projection_type></camera></gui>\n"
-             "    <light type='directional' name='sun'><pose>0 0 10 0 0 0</pose><diffuse>0.7 0.7 0.7 1</diffuse><specular>0 0 0 1</specular><direction>-0.2 0.2 -1</direction><cast_shadows>false</cast_shadows></light>\n"
+             "    <light type='directional' name='sun'><pose>0 0 10 0 0 0</pose><diffuse>0.86 0.84 0.80 1</diffuse><specular>0.22 0.22 0.22 1</specular><direction>-0.35 0.25 -1</direction><cast_shadows>true</cast_shadows></light>\n"
              "    <model name='ground'><static>true</static><link name='l'><collision name='c'><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>"
              "<surface><friction><ode><mu>100</mu><mu2>50</mu2></ode></friction></surface></collision>"
-             "<visual name='v'><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry><material><ambient>0.6 0.55 0.5 1</ambient><diffuse>0.6 0.55 0.5 1</diffuse></material></visual></link></model>\n"
+             "<visual name='v'><geometry><mesh><uri>model://home_visuals/meshes/ground.obj</uri></mesh></geometry></visual></link></model>\n"
              "    <plugin name='state' filename='libgazebo_ros_state.so'><ros><namespace>/sim</namespace></ros><update_rate>10</update_rate></plugin>\n"
              + "".join(parts) + "  </world>\n</sdf>\n")
     ET.fromstring(world)  # XML 合法性

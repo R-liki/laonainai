@@ -1,0 +1,131 @@
+# Gazebo Classic / OGRE compatible visual materials
+newmtl oak
+Ka 0.25 0.25 0.25
+Kd 0.90 0.90 0.90
+Ks 0.12 0.12 0.12
+Ns 36
+illum 2
+map_Kd wood.png
+
+newmtl walnut
+Ka 0.20 0.20 0.20
+Kd 0.52 0.43 0.36
+Ks 0.10 0.10 0.10
+Ns 32
+illum 2
+map_Kd wood.png
+
+newmtl fabric
+Ka 0.28 0.28 0.28
+Kd 0.92 0.92 0.92
+Ks 0.025 0.025 0.025
+Ns 10
+illum 2
+map_Kd fabric.png
+
+newmtl plaster
+Ka 0.35 0.35 0.35
+Kd 0.96 0.96 0.96
+Ks 0.015 0.015 0.015
+Ns 8
+illum 2
+map_Kd plaster.png
+
+newmtl floor
+Ka 0.30 0.30 0.30
+Kd 0.95 0.95 0.95
+Ks 0.10 0.10 0.10
+Ns 28
+illum 2
+map_Kd floor.png
+
+newmtl ceramic
+Ka 0.30 0.30 0.30
+Kd 0.86 0.88 0.87
+Ks 0.28 0.28 0.28
+Ns 90
+illum 2
+
+newmtl white_plastic
+Ka 0.25 0.25 0.25
+Kd 0.78 0.80 0.79
+Ks 0.16 0.16 0.16
+Ns 48
+illum 2
+
+newmtl dark_plastic
+Ka 0.12 0.12 0.12
+Kd 0.075 0.085 0.10
+Ks 0.14 0.14 0.14
+Ns 42
+illum 2
+
+newmtl black_rubber
+Ka 0.08 0.08 0.08
+Kd 0.025 0.029 0.034
+Ks 0.025 0.025 0.025
+Ns 8
+illum 2
+
+newmtl metal
+Ka 0.24 0.24 0.24
+Kd 0.46 0.50 0.54
+Ks 0.52 0.52 0.52
+Ns 120
+illum 2
+
+newmtl brushed_dark
+Ka 0.15 0.15 0.15
+Kd 0.16 0.18 0.21
+Ks 0.30 0.30 0.30
+Ns 80
+illum 2
+
+newmtl screen
+Ka 0.05 0.05 0.05
+Kd 0.012 0.035 0.045
+Ks 0.42 0.42 0.42
+Ns 110
+illum 2
+
+newmtl blue
+Ka 0.18 0.18 0.18
+Kd 0.10 0.31 0.58
+Ks 0.12 0.12 0.12
+Ns 42
+illum 2
+
+newmtl teal
+Ka 0.18 0.18 0.18
+Kd 0.10 0.42 0.38
+Ks 0.10 0.10 0.10
+Ns 36
+illum 2
+
+newmtl red
+Ka 0.18 0.18 0.18
+Kd 0.55 0.16 0.12
+Ks 0.08 0.08 0.08
+Ns 30
+illum 2
+
+newmtl ochre
+Ka 0.18 0.18 0.18
+Kd 0.62 0.43 0.12
+Ks 0.07 0.07 0.07
+Ns 26
+illum 2
+
+newmtl green_led
+Ka 0.05 0.12 0.06
+Kd 0.08 0.55 0.24
+Ks 0.18 0.18 0.18
+Ns 55
+illum 2
+
+newmtl tissue
+Ka 0.32 0.32 0.32
+Kd 0.90 0.92 0.94
+Ks 0.03 0.03 0.03
+Ns 14
+illum 2

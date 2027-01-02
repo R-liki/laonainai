@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<sdf version="1.6"><model name="home_visuals"><static>true</static><link name="library"/></model></sdf>

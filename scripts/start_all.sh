@@ -65,6 +65,7 @@ curl_auth=()
 [ -n "${HOME_CARE_API_TOKEN:-}" ] && curl_auth=(-H "x-api-key: $HOME_CARE_API_TOKEN")
 
 set +u; source scripts/env.sh; set -u
+python3 -c 'import numpy; from PIL import Image' 2>/dev/null || fail "缺少模型生成依赖，请安装: sudo apt install python3-numpy python3-pil"
 
 for p in 5432 3000 11345; do
   if ss -ltn 2>/dev/null | grep -qE ":$p[[:space:]]"; then
@@ -92,20 +93,30 @@ echo $! > logs/server.pid
 for _ in $(seq 1 90); do curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
 curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null || fail "后端启动失败，见 logs/server.log"
 
-# 可动老人骨骼动画: world 里 actor 用 model://elder_actor/walk.dae。
-# walk.dae 不入库(.gitignore 忽略), 启动时从 Gazebo 自带 media 复制到源码 models/ 与已存在的 install share models/(兼容非 symlink 构建)。
+# 可动老人: 保留官方 31 骨骼/动画，启动时做一次 Loop 细分并同步插值蒙皮权重。
+# walk.dae 是生成物(.gitignore 忽略)，源码与 install share 均生成；贴图和生成器随仓库分发。
 gazebo_dae="/usr/share/gazebo-11/media/models/walk.dae"
-actor_model_dirs=("home_care_ws/src/home_care_gazebo/models/elder_actor")
+actor_source_dir="home_care_ws/src/home_care_gazebo/models/elder_actor"
+actor_model_dirs=("$actor_source_dir")
 gazebo_prefix="$(ros2 pkg prefix home_care_gazebo 2>/dev/null || true)"
 if [ -n "$gazebo_prefix" ] && [ -d "$gazebo_prefix/share/home_care_gazebo/models" ]; then
   actor_model_dirs+=("$gazebo_prefix/share/home_care_gazebo/models/elder_actor")
 fi
+[ -f "$gazebo_dae" ] || fail "缺少 Gazebo 官方骨骼动画 $gazebo_dae (请确认已安装 gazebo11)"
 for d in "${actor_model_dirs[@]}"; do
-  if [ ! -f "$d/walk.dae" ]; then
-    [ -f "$gazebo_dae" ] || fail "缺少老人骨骼动画 $d/walk.dae, 且 Gazebo 自带来源 $gazebo_dae 也不存在 (请确认已安装 gazebo11)"
-    mkdir -p "$d"
-    cp "$gazebo_dae" "$d/walk.dae"
-    echo "已复制老人骨骼动画: $gazebo_dae -> $d/walk.dae"
+  mkdir -p "$d"
+  if [ "$d" != "$actor_source_dir" ]; then
+    cp "$actor_source_dir/model.config" "$actor_source_dir/model.sdf" "$d/"
+    mkdir -p "$d/materials"
+    cp -a "$actor_source_dir/materials/." "$d/materials/"
+  fi
+  if [ ! -f "$d/walk.dae" ] || ! grep -q 'walk_skin_image' "$d/walk.dae" \
+      || [ "$gazebo_dae" -nt "$d/walk.dae" ] || [ tools/refine_actor.py -nt "$d/walk.dae" ] \
+      || [ tools/visual_models/subdivision.py -nt "$d/walk.dae" ]; then
+    python3 tools/refine_actor.py "$gazebo_dae" "$d/walk.dae" || fail "老人网格细分/骨骼绑定校验失败: $d/walk.dae"
+    echo "已生成精细骨骼动画: $d/walk.dae"
+  else
+    python3 tools/refine_actor.py --check "$gazebo_dae" "$d/walk.dae" > /dev/null || fail "已有老人骨骼动画校验失败: $d/walk.dae (删除后可重新生成)"
   fi
 done
 

@@ -34,6 +34,7 @@ GUI=true bash scripts/start_all.sh         # 需要看 Gazebo 画面时
 bash scripts/stop_all.sh                   # 统一停止，避免残留进程占端口
 ```
 
+- 精细模型生成/校验需要 `python3-numpy`、`python3-pil`（Ubuntu：`sudo apt install python3-numpy python3-pil`）；可动老人 DAE 由 `start_all.sh` 自动生成并校验绑定，详见 [视觉模型精细化](docs/visual_models.md)。
 - `scripts/enter_laonainai.sh` 打开一个干净环境的交互终端。
 - 没有 apt ROS 的机器仍可用 RoboStack 方式：`bash tools/setup_ros_env.sh`（约 10 GB），再 `xvfb-run -a ros2 launch home_care_gazebo home_sim.launch.py`。
 - 首次启动后端自动建表。局域网访问请设置 `HOME_CARE_API_TOKEN`，请求带 `x-api-key`；设置了令牌时，`/family` 页面在右上角输入令牌登录（`POST /api/auth` → HttpOnly cookie `home_care_token`）以便 SSE 推送可用。`GET /api/health` 仍是无需鉴权的本机就绪探针。`GET /` 返回全部接口清单。
@@ -66,6 +67,8 @@ python3 tools/smoke_home_core.py --rounds 10                # 三幕连续批跑
 python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 7 组场景 / 9 项断言（会清空数据）
 node tools/family_page_check.mjs --out docs/evidence      # 家属端页面浏览器实测（Firefox + geckodriver；会清空数据并截图）
 python3 tools/check_home_geometry.py && python3 tools/arm_reachability.py
+python3 tools/check_visual_assets.py                  # 精细网格/材质/绑定；有官方 DAE 时同时校验老人动画
+python3 -m pytest -q home_care_ws/src/home_care_gazebo/test
 python3 tools/export_layout.py --check
 python3 tools/gazebo_acceptance.py --laps 1 --fetches 3 --interrupts 1   # Gazebo 真值验收（需先 start_all）
 ```
@@ -74,4 +77,4 @@ python3 tools/gazebo_acceptance.py --laps 1 --fetches 3 --interrupts 1   # Gazeb
 
 ## 文档
 
-[项目计划](docs/项目计划.md) · [架构](docs/architecture.md) · [演示脚本](docs/demo_script.md) · [指标](docs/metrics.md) · [审查记录](docs/review_log.md) · [核验结论](docs/doc_issues.md) · [证据](docs/evidence/) · [来源](docs/CREDITS.md)
+[项目计划](docs/项目计划.md) · [架构](docs/architecture.md) · [视觉模型](docs/visual_models.md) · [演示脚本](docs/demo_script.md) · [指标](docs/metrics.md) · [审查记录](docs/review_log.md) · [核验结论](docs/doc_issues.md) · [证据](docs/evidence/) · [来源](docs/CREDITS.md)

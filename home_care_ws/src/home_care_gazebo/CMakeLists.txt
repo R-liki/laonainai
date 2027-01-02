@@ -8,5 +8,6 @@ install(PROGRAMS scripts/elder_pose_sim.py DESTINATION lib/${PROJECT_NAME} RENAM
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_actor_path test/test_actor_path.py)
+  ament_add_pytest_test(test_visual_assets test/test_visual_assets.py)
 endif()
 ament_package()

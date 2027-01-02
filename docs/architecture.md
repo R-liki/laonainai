@@ -63,13 +63,14 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 ## 仿真场景里的人
 | 老人 | 实现 | 碰撞 / 导航 |
 |---|---|---|
-| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(world 引用 `model://elder_actor/walk.dae`，运行时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`，见下), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
+| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae` 的蒙皮细分结果(world 引用 `model://elder_actor/walk.dae`，运行时由 `tools/refine_actor.py` 生成，见下), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
 | A02(卧室, 卧床) | `models/elder_bed`(医护 `ElderLadyPatient` 的只读复制件, 仅视觉) | 碰撞由 world 里的"床盒子"负责(只留碰撞、不显示), 雷达/地图/物理一致 |
 
 `tools/check_home_geometry.py` 会校验老人轨迹不穿墙穿家具、步速 ≤ 0.35 m/s、床模型外接框在房间内。
 
 ## 资产来源与打包
 
-- **`models/elder_actor/walk.dae`（已生效）**：`worlds/home.world` 与 `tools/home_layout.py` 已引用 `model://elder_actor/walk.dae`。为避免把 Gazebo 自带二进制网格提交进仓库，`walk.dae` 不随仓库分发（已加入 `.gitignore`），由 `start_all.sh` 在启动时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`（同时补齐已存在的 install share `models/elder_actor/`）；来源与许可见 [CREDITS](CREDITS.md)。
-- **`models/elder_bed/` 贴图压缩（已生效）**：`ElderFPatient_color.jpg` 已从 1,561,070 B 压缩至 663,305 B，**仅视觉变更**，网格几何与碰撞（world 中的"床盒子"）保持不变、A02 仍只做视觉展示；来源与许可不变。
+- **`models/home_visuals/`（已生效）**：36 个程序化生成的精细 OBJ（74,210 三角面）及材质/贴图，供 world 与两份 URDF 的 visual 使用；碰撞、惯性、关节与布局保持原值，生成和审计见 [视觉模型精细化](visual_models.md)。
+- **`models/elder_actor/walk.dae`（生成物）**：`start_all.sh` 调用 `tools/refine_actor.py`，从 `/usr/share/gazebo-11/media/models/walk.dae` 生成 31,321 顶点、62,508 三角面的蒙皮网格到源码与已存在的 install share 目录，并同步材质。31 骨骼、31 动画、逆绑定矩阵、场景节点和动画曲线逐项校验不变；DAE 不入库，来源与许可见 [CREDITS](CREDITS.md)。
+- **`models/elder_bed/`（已生效）**：`model.sdf` 引用保留 UV/材质分组的 `ElderFemale_refined.obj`（30,664 三角面），源 OBJ 保留，细分后恢复原 AABB；贴图仅做轻度对比度/锐度恢复。碰撞仍由 world 的“床盒子”负责，来源与许可状态不变。
 - 相机 640×480、Nav2 `inflation_radius` 0.40→0.30 属于真值 / 行为参数变更（代码与配置已应用，实测数据待复测）；机械臂节拍仅做参数化、默认值与原值一致（ETA 默认值不变）。复测口径见 [metrics](metrics.md) 顶部「真值变更与复测口径」。

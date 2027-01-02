@@ -14,6 +14,10 @@ import arm_reachability as A
 import home_layout as L
 
 OUT = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo/urdf"
+VISUAL_MESHES = {name: f"robot_{name}.obj" for name in (
+    "base_link", "ballast_link", "torso_link", "head_link", "base_scan", "head_camera_link",
+    "tray_link", "arm_mount_link", "link1", "link2", "link3", "link4", "link5",
+    "gripper_left_link", "gripper_right_link")}
 WHEEL_R, WHEEL_SEP = 0.033, 0.287
 CASTER_X = -0.177
 # 官方 xacro 质量(kg); 夹爪两指各约 0.018, 仿真取 0.03 以保证接触稳定
@@ -31,9 +35,16 @@ def box_link(name, size, mass, color, origin=(0, 0, 0), collide=True, extra=()):
     o = f"<origin xyz='{origin[0]:.4f} {origin[1]:.4f} {origin[2]:.4f}'/>"
     shapes = [(origin, size), *extra]
     s = f"  <link name='{name}'>\n"
-    for c, sz in shapes:
-        g = f"<origin xyz='{c[0]:.4f} {c[1]:.4f} {c[2]:.4f}'/><geometry><box size='{sz[0]:.4f} {sz[1]:.4f} {sz[2]:.4f}'/></geometry>"
-        s += f"    <visual>{g}<material name='{name}_m'><color rgba='{color}'/></material></visual>\n"
+    for index, (c, sz) in enumerate(shapes):
+        origin_xml = f"<origin xyz='{c[0]:.4f} {c[1]:.4f} {c[2]:.4f}'/>"
+        g = f"{origin_xml}<geometry><box size='{sz[0]:.4f} {sz[1]:.4f} {sz[2]:.4f}'/></geometry>"
+        if index == 0 and name in VISUAL_MESHES:
+            # 托盘 OBJ 已包含底板与四壁，坐标直接在 link 系；其他单件沿用原视觉原点。
+            mesh_origin = "<origin xyz='0.0000 0.0000 0.0000'/>" if name == "tray_link" else origin_xml
+            mesh = f"{mesh_origin}<geometry><mesh filename='model://home_visuals/meshes/{VISUAL_MESHES[name]}'/></geometry>"
+            s += f"    <visual>{mesh}</visual>\n"
+        elif name != "tray_link":
+            s += f"    <visual>{g}<material name='{name}_m'><color rgba='{color}'/></material></visual>\n"
         if collide:
             s += f"    <collision>{g}</collision>\n"
     return s + f"    <inertial>{o}<mass value='{mass}'/>{inertia(mass, size)}</inertial>\n  </link>\n"
@@ -58,7 +69,7 @@ def base() -> str:
     s += box_link("base_link", (b["length"], b["width"] - 0.04, 0.094), 1.373, "0.2 0.2 0.22 1", (b["center"][0], 0, 0.047))
     s += joint("base_joint", "fixed", "base_footprint", "base_link", (0, 0, 0.010))
     for side, y in (("left", WHEEL_SEP / 2), ("right", -WHEEL_SEP / 2)):
-        g = f"<geometry><cylinder length='0.018' radius='{WHEEL_R}'/></geometry>"
+        g = "<geometry><mesh filename='model://home_visuals/meshes/robot_wheel.obj'/></geometry>"
         # 接触参数逐项实测(静止漂移): 原参数 odom 空转 0.38°/s, 会带偏 AMCL; 现为 0.00 mm/s、0.000°/s。
         # 关键: 球形接触面、不设随轮转动的 fdir1、minDepth 0、万向轮保留 0.3 摩擦。
         s += (f"  <link name='wheel_{side}_link'><visual>{g}</visual><collision><geometry><sphere radius='{WHEEL_R}'/></geometry></collision>"
@@ -84,7 +95,7 @@ def base() -> str:
     s += box_link("head_camera_link", (0.02, 0.06, 0.02), 0.03, "0.1 0.1 0.1 1", (-0.015, 0, 0), collide=False)
     s += joint("head_camera_joint", "fixed", "base_footprint", "head_camera_link", c["pose"], f"0 {math.radians(c['pitch_down_deg']):.5f} 0")
     s += "  <link name='head_camera_optical_frame'/>\n" + joint("head_camera_optical_joint", "fixed", "head_camera_link", "head_camera_optical_frame", (0, 0, 0), "-1.570796 0 -1.570796")
-    return s + color("torso_link", "White") + color("head_link", "Grey") + color("base_link", "DarkGrey")
+    return s
 
 
 def arm_and_tray() -> str:
@@ -94,7 +105,7 @@ def arm_and_tray() -> str:
     walls = [((sx * (lx - t) / 2, 0, lip / 2), (t, ly, lip)) for sx in (-1, 1)] + [((0, sy * (ly - t) / 2, lip / 2), (lx, t, lip)) for sy in (-1, 1)]
     s = box_link("tray_link", (lx, ly, 0.008), tray["mass"], "0.55 0.6 0.65 1", (0, 0, -0.004), extra=walls)
     s += joint("tray_joint", "fixed", "base_footprint", "tray_link", (*tray["center"], tray["height"]))
-    s += "  <gazebo reference='tray_link'><mu1>1.5</mu1><mu2>1.5</mu2><material>Gazebo/Grey</material></gazebo>\n"
+    s += "  <gazebo reference='tray_link'><mu1>1.5</mu1><mu2>1.5</mu2></gazebo>\n"
     s += box_link("arm_mount_link", (2 * br, 2 * br, 0.02), 0.15, "0.3 0.3 0.3 1", (0, 0, -0.01))
     s += joint("arm_mount_joint", "fixed", "base_footprint", "arm_mount_link", m)
     dark = "0.25 0.25 0.28 1"
