@@ -10,19 +10,25 @@ permissions:
 jobs:
   push:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Fetch bundle and push agent/m2-m7
-        env:
-          BUNDLE_URL: https://aka.doubaocdn.com/s/tO79rrPXkJ
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download and verify bundle
         run: |
-          set -euo pipefail
-          curl -fL --retry 5 --retry-delay 2 -o /tmp/laonainai.bundle "$BUNDLE_URL"
+          set -eux
+          curl -fL --retry 5 --retry-delay 2 -o /tmp/laonainai.bundle "https://aka.doubaocdn.com/s/tO79rrPXkJ"
           ls -l /tmp/laonainai.bundle
           echo "0ee03ed3f6db8ce6c8f972d41211ee231430e2fada73c2c2d2a9a0a003497166  /tmp/laonainai.bundle" | sha256sum -c -
-          git clone --mirror "https://x-access-token:${GH_TOKEN}@github.com/R-liki/laonainai.git" /tmp/repo.git
+      - name: Clone repo and fetch bundle ref
+        run: |
+          set -eux
+          git clone --bare "https://github.com/R-liki/laonainai.git" /tmp/repo.git
           cd /tmp/repo.git
           git bundle verify /tmp/laonainai.bundle
           git fetch --force /tmp/laonainai.bundle "refs/heads/agent/m2-m7:refs/heads/agent/m2-m7"
           git log -1 --oneline refs/heads/agent/m2-m7
-          git push origin refs/heads/agent/m2-m7:refs/heads/agent/m2-m7 --force
+      - name: Push agent/m2-m7
+        run: |
+          set -eux
+          cd /tmp/repo.git
+          git push "https://x-access-token:${GH_TOKEN}@github.com/R-liki/laonainai.git" refs/heads/agent/m2-m7:refs/heads/agent/m2-m7 --force
