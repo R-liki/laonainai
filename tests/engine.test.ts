@@ -1019,7 +1019,7 @@ describe("参数校验 setRules / resetRules", () => {
     expect(events(e, "rules_changed")).toHaveLength(0);
 
     expect(setRules(e, { ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 } }).ok).toBe(true);
-    expect(e.s.rules).toMatchObject({ ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 }, urgent: { hrHigh: 130, hrLow: 40, spo2Low: 93 } });
+    expect(e.s.rules).toMatchObject({ ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 }, urgent: { hrHigh: 130, hrLow: 40, spo2Low: 90 } });
     expect(events(e, "rules_changed")).toHaveLength(1);
 
     expect(resetRules(e).ok).toBe(true);
