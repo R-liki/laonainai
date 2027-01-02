@@ -58,6 +58,8 @@ load_api_token() {
   HOME_CARE_API_TOKEN="$v"
 }
 load_api_token
+# 非空时导出给子进程: Python 桥接(api_client.py)只读环境变量 HOME_CARE_API_TOKEN, 只写进 .env 时也必须生效
+[ -n "${HOME_CARE_API_TOKEN:-}" ] && export HOME_CARE_API_TOKEN
 # HOME_CARE_API_TOKEN 非空时所有受保护接口都附带 x-api-key；为空则保持无令牌请求不变。
 curl_auth=()
 [ -n "${HOME_CARE_API_TOKEN:-}" ] && curl_auth=(-H "x-api-key: $HOME_CARE_API_TOKEN")
@@ -90,18 +92,22 @@ echo $! > logs/server.pid
 for _ in $(seq 1 90); do curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
 curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null || fail "后端启动失败，见 logs/server.log"
 
-# 可动老人骨骼动画: world 里 actor 用 model://elder_actor/walk.dae; 首次启动前从 Gazebo 自带 media 复制进 models/
-actor_dae="home_care_ws/src/home_care_gazebo/models/elder_actor/walk.dae"
-if [ ! -f "$actor_dae" ]; then
-  gazebo_dae="/usr/share/gazebo-11/media/models/walk.dae"
-  if [ -f "$gazebo_dae" ]; then
-    mkdir -p "$(dirname "$actor_dae")"
-    cp "$gazebo_dae" "$actor_dae"
-    echo "[3/4] 已复制老人骨骼动画: $gazebo_dae -> $actor_dae"
-  else
-    fail "缺少老人骨骼动画文件: $actor_dae 不存在, 且 Gazebo 自带来源 $gazebo_dae 也不存在 (请确认已安装 gazebo11)"
-  fi
+# 可动老人骨骼动画: world 里 actor 用 model://elder_actor/walk.dae。
+# walk.dae 不入库(.gitignore 忽略), 启动时从 Gazebo 自带 media 复制到源码 models/ 与已存在的 install share models/(兼容非 symlink 构建)。
+gazebo_dae="/usr/share/gazebo-11/media/models/walk.dae"
+actor_model_dirs=("home_care_ws/src/home_care_gazebo/models/elder_actor")
+gazebo_prefix="$(ros2 pkg prefix home_care_gazebo 2>/dev/null || true)"
+if [ -n "$gazebo_prefix" ] && [ -d "$gazebo_prefix/share/home_care_gazebo/models" ]; then
+  actor_model_dirs+=("$gazebo_prefix/share/home_care_gazebo/models/elder_actor")
 fi
+for d in "${actor_model_dirs[@]}"; do
+  if [ ! -f "$d/walk.dae" ]; then
+    [ -f "$gazebo_dae" ] || fail "缺少老人骨骼动画 $d/walk.dae, 且 Gazebo 自带来源 $gazebo_dae 也不存在 (请确认已安装 gazebo11)"
+    mkdir -p "$d"
+    cp "$gazebo_dae" "$d/walk.dae"
+    echo "已复制老人骨骼动画: $gazebo_dae -> $d/walk.dae"
+  fi
+done
 
 echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI rviz=$RVIZ) ..."
 setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" > logs/gazebo.log 2>&1 &
@@ -143,5 +149,7 @@ trap - ERR INT TERM
 echo
 echo "完成。"
 echo "  状态:  bash scripts/status.sh"
-echo "  演示:  curl -s -X POST $API/api/voice -H 'content-type: application/json' -d '{\"text\":\"帮我拿遥控器\"}'"
+demo_auth=""
+[ -n "${HOME_CARE_API_TOKEN:-}" ] && demo_auth=" -H 'x-api-key: <HOME_CARE_API_TOKEN>'"
+echo "  演示:  curl -s -X POST $API/api/voice -H 'content-type: application/json'${demo_auth} -d '{"text":"帮我拿遥控器"}'"
 echo "  停止:  bash scripts/stop_all.sh"
