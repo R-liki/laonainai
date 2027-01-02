@@ -1,12 +1,16 @@
 """颐护智伴（居家版）——户型/家具/航点/机器人尺寸的【唯一真源】。
 
 单位: 米 / 度。世界原点在户型内角(西/南墙内交点), X 向东, Y 向北。
-改完本文件后运行:
-    python3 tools/export_layout.py        # -> 后端 JSON
-    python3 tools/build_home_world.py     # -> Gazebo world
-    python3 tools/generate_home_map.py    # -> pgm + yaml
-    python3 tools/check_home_geometry.py  # 几何校验
-    python3 tools/arm_reachability.py     # 机械臂可达性 + 关节预设
+改完本文件后按依赖顺序(DAG)运行:
+    arm_reachability -> export_layout -> build_home_robot -> build_home_world
+    -> generate_home_map -> check/--check -> Ubuntu acceptance
+  1) python3 tools/arm_reachability.py   # 机械臂可达性 + 关节预设(arm_presets.json / fetch_targets.yaml)
+  2) python3 tools/export_layout.py      # 后端 JSON + ROS 配置(--check 校验是否过期)
+  3) python3 tools/build_home_robot.py   # URDF(base_only / single_arm)
+  4) python3 tools/build_home_world.py   # Gazebo world
+  5) python3 tools/generate_home_map.py  # 地图 pgm + yaml
+  6) python3 tools/check_home_geometry.py  # 几何/静态一致性校验(只读)
+  7) Ubuntu/Gazebo 验收复测
 """
 from __future__ import annotations
 
@@ -38,10 +42,10 @@ ELDERS = [
     {"id": "A02", "device_id": "A02", "room": "bedroom", "pose": [6.30, 3.93, 0.0], "radius": 0.30, "on_furniture": "bed", "visual": "bed_patient"},
 ]
 
-# 可动老人(Gazebo actor)。skin/animation 用 Gazebo Classic 11 自带的官方骨骼动画文件, 零下载。
+# 可动老人(Gazebo actor)。skin/animation 打包在 models/elder_actor/walk.dae(取自 Gazebo Classic 11 官方 walk.dae, 零下载)。
 # waypoints = [到达时刻 s, x, y, 朝向 yaw°]; 相邻航点之间匀速直线, 走完最后一点回到第一点循环。
 # 老人步速按 0.25–0.3 m/s; 路线避开茶几/沙发/电视柜和机器人 P0–P3 巡检路线的主要停靠点。
-ACTOR_SKIN = "/usr/share/gazebo-11/media/models/walk.dae"
+ACTOR_SKIN = "model://elder_actor/walk.dae"
 ACTORS = {
     "A01": {"animation": "walking", "loop_s": 36.0, "waypoints": [
         [0.0, 3.30, 3.60, -90.0],   # 茶几东侧, 面向南
@@ -97,7 +101,7 @@ ROBOT = {
     "lidar": {"pose": [0.0, 0.0, 0.132], "half_fov_rad": 2.35},
     "head_height": 1.15,
     # 文档俯角 10–20° 在 P1 看不到茶几上的物体(见 check_home_geometry.py), 改为 40°。
-    "camera": {"pose": [-0.06, 0.0, 1.10], "pitch_down_deg": 40, "hfov_deg": 66, "width": 1280, "height": 960},
+    "camera": {"pose": [-0.06, 0.0, 1.10], "pitch_down_deg": 40, "hfov_deg": 66, "width": 640, "height": 480},
     "tray": {"center": [0.085, 0.045], "size_xy": [0.25, 0.30], "height": 0.65, "lip": 0.025, "mass": 0.25},
     # 文档写 0.80–0.90; 可达性核验不通过, 改为 0.66(侧挂支架)。
     "arm": {"mount": [0.14, -0.135, 0.66], "doc_mount_height_range": [0.80, 0.90], "bracket_half": 0.035,

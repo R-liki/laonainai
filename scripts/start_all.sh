@@ -12,8 +12,55 @@ GUI="${GUI:-false}"
 RVIZ="${RVIZ:-false}"
 API="${HOME_CARE_URL:-http://127.0.0.1:3000}"
 mkdir -p logs
+# 中途失败(ERR)或被 Ctrl-C/TERM 打断时: 打印出错行号 + 相关日志尾部, 调用 stop_all.sh 清理残留进程, 再以原非零码退出。
+on_err() {
+  local code="${ON_ERR_CODE:-$?}"
+  local line="${ON_ERR_LINE:-${BASH_LINENO[0]:-?}}"
+  unset ON_ERR_CODE ON_ERR_LINE || true
+  set +e
+  trap - ERR INT TERM
+  [ "${code:-0}" -ne 0 ] 2>/dev/null || code=1
+  echo >&2
+  echo "[start_all] 失败: 退出码 $code, 出错行 ${line}" >&2
+  for f in logs/gazebo.log logs/server.log logs/db.log; do
+    if [ -f "$f" ]; then
+      echo "--- $f 末尾 15 行 ---" >&2
+      tail -n 15 "$f" >&2
+    fi
+  done
+  echo "[start_all] 清理残留进程: bash scripts/stop_all.sh" >&2
+  bash scripts/stop_all.sh >&2
+  exit "$code"
+}
+fail() {
+  echo "$1" >&2
+  ON_ERR_CODE="${2:-1}" ON_ERR_LINE="${BASH_LINENO[0]}" on_err
+}
+trap 'on_err' ERR INT TERM
 # 标记: 本脚本启动的所有进程(含 launch 退出后被过继给 init 的 Nav2 节点)都带这个环境变量, stop_all.sh 据此清残留
 export LAONAINAI_STACK=1
+
+# 读取 HOME_CARE_API_TOKEN：优先环境变量，其次仓库根目录 .env（与 Next.js 读取 .env 一致），支持 export 前缀/引号/行尾注释。
+load_api_token() {
+  [ -n "${HOME_CARE_API_TOKEN:-}" ] && return 0
+  [ -f "$ROOT/.env" ] || return 0
+  local line v
+  line="$(grep -E '^[[:space:]]*(export[[:space:]]+)?HOME_CARE_API_TOKEN[[:space:]]*=' "$ROOT/.env" | tail -n 1 || true)"
+  [ -n "$line" ] || return 0
+  v="${line#*=}"
+  v="${v%$'\r'}"
+  v="${v#"${v%%[![:space:]]*}"}"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+  esac
+  HOME_CARE_API_TOKEN="$v"
+}
+load_api_token
+# HOME_CARE_API_TOKEN 非空时所有受保护接口都附带 x-api-key；为空则保持无令牌请求不变。
+curl_auth=()
+[ -n "${HOME_CARE_API_TOKEN:-}" ] && curl_auth=(-H "x-api-key: $HOME_CARE_API_TOKEN")
 
 set +u; source scripts/env.sh; set -u
 
@@ -35,13 +82,26 @@ echo "[1/4] 内嵌 PostgreSQL ..."
 setsid node scripts/start_db.mjs > logs/db.log 2>&1 &
 echo $! > logs/db.pid
 for _ in $(seq 1 40); do grep -q PG_READY logs/db.log 2>/dev/null && break; sleep 1; done
-grep -q PG_READY logs/db.log || { echo "数据库启动失败，见 logs/db.log" >&2; exit 1; }
+grep -q PG_READY logs/db.log || fail "数据库启动失败，见 logs/db.log"
 
 echo "[2/4] 后端 (Next.js) ..."
 setsid npx next start -H 127.0.0.1 > logs/server.log 2>&1 &
 echo $! > logs/server.pid
-for _ in $(seq 1 90); do curl -sf "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
-curl -sf "$API/api/health" > /dev/null || { echo "后端启动失败，见 logs/server.log" >&2; exit 1; }
+for _ in $(seq 1 90); do curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null 2>&1 && break; sleep 1; done
+curl -sf "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/health" > /dev/null || fail "后端启动失败，见 logs/server.log"
+
+# 可动老人骨骼动画: world 里 actor 用 model://elder_actor/walk.dae; 首次启动前从 Gazebo 自带 media 复制进 models/
+actor_dae="home_care_ws/src/home_care_gazebo/models/elder_actor/walk.dae"
+if [ ! -f "$actor_dae" ]; then
+  gazebo_dae="/usr/share/gazebo-11/media/models/walk.dae"
+  if [ -f "$gazebo_dae" ]; then
+    mkdir -p "$(dirname "$actor_dae")"
+    cp "$gazebo_dae" "$actor_dae"
+    echo "[3/4] 已复制老人骨骼动画: $gazebo_dae -> $actor_dae"
+  else
+    fail "缺少老人骨骼动画文件: $actor_dae 不存在, 且 Gazebo 自带来源 $gazebo_dae 也不存在 (请确认已安装 gazebo11)"
+  fi
+fi
 
 echo "[3/4] Gazebo + Nav2 + bridge (gui=$GUI rviz=$RVIZ) ..."
 setsid ros2 launch home_care_gazebo home_sim.launch.py gui:="$GUI" rviz:="$RVIZ" api_base:="$API" > logs/gazebo.log 2>&1 &
@@ -55,12 +115,31 @@ for _ in $(seq 1 45); do
   sleep 2
 done
 if ! pgrep -x gzserver > /dev/null; then
-  echo "gzserver 没有运行，launch 可能失败。最近日志:" >&2; tail -n 15 logs/gazebo.log >&2; exit 1
+  fail "gzserver 没有运行，launch 可能失败。"
 fi
 if [ "$bridge_up" != 1 ]; then
-  echo "bridge 节点在 90 s 内没有出现。最近日志:" >&2; tail -n 15 logs/gazebo.log >&2; exit 1
+  fail "bridge 节点在 90 s 内没有出现。"
 fi
-curl -s -X POST "$API/api/robot/mode" -H 'content-type: application/json' -d '{"mode":"external"}' > /dev/null
+mode_resp="$(curl -fsS -X POST "$API/api/robot/mode" -H 'content-type: application/json' "${curl_auth[@]+"${curl_auth[@]}"}" -d '{"mode":"external"}' 2>&1)" || {
+  fail "切换 external 执行器失败 (HTTP 错误): $mode_resp
+  提示: 若后端设置了 HOME_CARE_API_TOKEN，请确保本 shell 或 .env 中令牌一致。"
+}
+mode_flat="$(printf '%s' "$mode_resp" | tr -d '[:space:]')"
+case "$mode_flat" in
+  *'"ok":true'*) ;;
+  *) fail "切换 external 执行器失败: $mode_resp" ;;
+esac
+state_resp="$(curl -fsS "${curl_auth[@]+"${curl_auth[@]}"}" "$API/api/state" 2>&1)" || {
+  fail "读取 /api/state 失败: $state_resp"
+}
+state_flat="$(printf '%s' "$state_resp" | tr -d '[:space:]')"
+case "$state_flat" in
+  *'"navMode":"external"'*) ;;
+  *) fail "后端 navMode 未切换到 external: $state_resp" ;;
+esac
+echo "执行器模式响应: $mode_resp"
+# 启动成功: 撤掉失败清理 trap, 之后退出不再停服务
+trap - ERR INT TERM
 echo
 echo "完成。"
 echo "  状态:  bash scripts/status.sh"

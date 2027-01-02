@@ -20,9 +20,10 @@ try:
 except ModuleNotFoundError as e:  # 没有 ROS 环境时只测试纯逻辑部分
     if "rclpy" not in str(e):
         raise
-    src = NODE.read_text(encoding="utf-8").split("class ActorPath:")[1].split("class ElderPoseSim")[0]
+    # 纯逻辑段包含 RAD、_lerp_yaw 与 ActorPath, 仅依赖 math; 一起注入回退命名空间
+    logic = "RAD = " + NODE.read_text(encoding="utf-8").split("RAD = ", 1)[1].split("class ElderPoseSim", 1)[0]
     ns = {"math": math}
-    exec("class ActorPath:" + src, ns)
+    exec(logic, ns)
     mod.ActorPath = ns["ActorPath"]
 ActorPath = mod.ActorPath
 

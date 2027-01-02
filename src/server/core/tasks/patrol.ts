@@ -1,4 +1,5 @@
 // 定点巡检 P0→P1→P2→P3→P0: 到点停 3 s, 读手环, 写日志; 单点失败重试 1 次后继续。
+import { ELDER_IDS } from "../config";
 import type { Engine } from "../engine";
 import { LAYOUT, waypoint } from "../layout";
 import type { CommandResult, PatrolReport, PatrolRow, Task } from "../types";
@@ -6,6 +7,7 @@ import { near, type TaskHandler } from "./common";
 
 const ROUTE = LAYOUT.patrolRoute;
 const DWELL_MS = 3000;
+const ELDER_BY_ROOM: Record<string, string> = Object.fromEntries(LAYOUT.elders.map((e) => [e.room, e.id]));
 const targetOf = (t: Task) => (t.data.index! < 0 ? "P0" : ROUTE[t.data.index!]);
 
 export function createPatrolTask(e: Engine, laps = 1): CommandResult {
@@ -24,7 +26,7 @@ function leg(e: Engine, t: Task) {
 
 function record(e: Engine, t: Task, reached: boolean) {
   const wp = waypoint(targetOf(t));
-  const deviceId = wp.room === "bedroom" ? "A02" : "A01";
+  const deviceId = ELDER_BY_ROOM[wp.room] ?? ELDER_IDS[0];
   const m = e.s.monitors[deviceId];
   const s = e.s.bracelets[deviceId].last;
   const online = !!s && s.link === "online" && m.deviceIssue !== "offline";
@@ -42,6 +44,23 @@ function record(e: Engine, t: Task, reached: boolean) {
   e.event("patrol_checkpoint", { taskId: t.id, waypointId: wp.id, eventCode });
 }
 
+/** 已完成圈数: 以已记录的检查点为准(某圈 4 个路点都有记录才算完成, 且必须从第 1 圈连续完成)。 */
+function completedLaps(t: Task): number {
+  const byLap = new Map<number, Set<string>>();
+  for (const r of t.data.rows ?? []) {
+    const set = byLap.get(r.lap) ?? new Set<string>();
+    set.add(r.waypointId);
+    byLap.set(r.lap, set);
+  }
+  let done = 0;
+  for (let lap = 1; lap <= t.data.laps!; lap++) {
+    const set = byLap.get(lap);
+    if (!set || ROUTE.some((w) => !set.has(w))) break;
+    done = lap;
+  }
+  return done;
+}
+
 export function buildReport(e: Engine, t: Task, status: PatrolReport["status"]): PatrolReport {
   const rows = t.data.rows!;
   const ok = rows.filter((r) => r.reachSuccess);
@@ -50,7 +69,7 @@ export function buildReport(e: Engine, t: Task, status: PatrolReport["status"]):
   return {
     id: `${t.id}-RPT`, taskId: t.id, status, source: e.s.robot.navMode, startedAt, endedAt: e.now,
     durationS: Number(((e.now - startedAt) / 1000).toFixed(1)),
-    lapsRequested: t.data.laps!, lapsCompleted: status === "done" ? t.data.laps! : t.data.lap! - 1,
+    lapsRequested: t.data.laps!, lapsCompleted: completedLaps(t),
     targets: t.data.laps! * ROUTE.length, arrivals: ok.length,
     avgArrivalErrorM: errs.length ? Number((errs.reduce((a, b) => a + b, 0) / errs.length).toFixed(4)) : null,
     failedPoints: rows.filter((r) => !r.reachSuccess).map((r) => `第${r.lap}圈 ${r.waypointId}`),

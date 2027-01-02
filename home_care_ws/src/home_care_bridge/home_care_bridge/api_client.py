@@ -23,7 +23,12 @@ class ApiClient:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 return json.load(res)
         except urllib.error.HTTPError as err:
-            return json.load(err)
+            with err:
+                try:
+                    payload = json.load(err)
+                except ValueError:  # 非 JSON 错误页(例如反向代理 502): 给出可读的兜底对象
+                    return {"ok": False, "message": f"HTTP {err.code} {err.reason}"}
+                return payload if isinstance(payload, dict) else {"ok": False, "message": f"HTTP {err.code} 非对象响应"}
 
     def get(self, path: str) -> dict:
         return self._request(path)

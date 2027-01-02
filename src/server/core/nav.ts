@@ -44,19 +44,62 @@ function lineOfSight(a: [number, number], b: [number, number]): boolean {
   return true;
 }
 
-export function findPath(from: [number, number], to: [number, number]): [number, number][] | null {
-  const s = nearestFree(...cellOf(...from));
-  const g = cellOf(...to);
-  if (!s || !isFree(...g)) return null;
-  const goal = g[0] * NY + g[1];
-  const start = s[0] * NY + s[1];
+// 二叉最小堆: 按 (f, 入堆序号) 排序。序号递增保证 f 相同时先入堆的先出, 与原先线性扫描
+// "取第一个最小 f" 的 tie-break 完全一致, 因此搜索出的路径逐点不变。
+type HeapItem = [f: number, seq: number, node: number];
+const heapLess = (a: HeapItem, b: HeapItem) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+class MinHeap {
+  private a: HeapItem[] = [];
+  get size() {
+    return this.a.length;
+  }
+  push(item: HeapItem) {
+    const a = this.a;
+    a.push(item);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (!heapLess(a[i], a[p])) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  }
+  pop(): HeapItem | undefined {
+    const a = this.a;
+    if (!a.length) return undefined;
+    const top = a[0];
+    const last = a.pop()!;
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < a.length && heapLess(a[l], a[m])) m = l;
+        if (r < a.length && heapLess(a[r], a[m])) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+function searchCells(start: number, goal: number): [number, number][] | null {
+  const g = [Math.floor(goal / NY), goal % NY];
   const cost = new Map<number, number>([[start, 0]]);
   const came = new Map<number, number>();
-  const open: [number, number][] = [[0, start]];
-  while (open.length) {
-    let best = 0;
-    for (let k = 1; k < open.length; k++) if (open[k][0] < open[best][0]) best = k;
-    const [, cur] = open.splice(best, 1)[0];
+  const settled = new Set<number>();
+  const open = new MinHeap();
+  let seq = 0;
+  open.push([Math.hypot(Math.floor(start / NY) - g[0], (start % NY) - g[1]), seq++, start]);
+  while (open.size) {
+    const item = open.pop()!;
+    const cur = item[2];
+    if (settled.has(cur)) continue; // 惰性删除: 同一格被改进后旧的堆项直接跳过
+    settled.add(cur);
     if (cur === goal) break;
     const ci = Math.floor(cur / NY);
     const cj = cur % NY;
@@ -65,17 +108,39 @@ export function findPath(from: [number, number], to: [number, number]): [number,
         if ((!di && !dj) || !isFree(ci + di, cj + dj)) continue;
         if (di && dj && !(isFree(ci + di, cj) && isFree(ci, cj + dj))) continue;
         const next = (ci + di) * NY + cj + dj;
+        if (settled.has(next)) continue;
         const nc = cost.get(cur)! + Math.hypot(di, dj);
         if (nc < (cost.get(next) ?? Infinity)) {
           cost.set(next, nc);
           came.set(next, cur);
-          open.push([nc + Math.hypot(ci + di - g[0], cj + dj - g[1]), next]);
+          open.push([nc + Math.hypot(ci + di - g[0], cj + dj - g[1]), seq++, next]);
         }
       }
   }
   if (goal !== start && !came.has(goal)) return null;
   const cells: [number, number][] = [];
   for (let c: number | undefined = goal; c !== undefined; c = came.get(c)) cells.unshift(center(Math.floor(c / NY), c % NY));
+  return cells;
+}
+
+// 栅格搜索结果只取决于 (起点格, 终点格); 缓存它可跨多次导航复用(巡逻多圈), 平滑仍按精确端点单独计算。
+const cellPathCache = new Map<number, [number, number][] | null>();
+const CELL_COUNT = NX * NY;
+
+export function findPath(from: [number, number], to: [number, number]): [number, number][] | null {
+  const s = nearestFree(...cellOf(...from));
+  const g = cellOf(...to);
+  if (!s || !isFree(...g)) return null;
+  const goal = g[0] * NY + g[1];
+  const start = s[0] * NY + s[1];
+  const key = start * CELL_COUNT + goal;
+  let cells = cellPathCache.get(key);
+  if (cells === undefined) {
+    cells = searchCells(start, goal);
+    if (cellPathCache.size >= 512) cellPathCache.clear();
+    cellPathCache.set(key, cells);
+  }
+  if (!cells) return null;
   const raw: [number, number][] = [from, ...cells.slice(1, -1), to];
   const smooth: [number, number][] = [raw[0]];
   let anchor = 0;

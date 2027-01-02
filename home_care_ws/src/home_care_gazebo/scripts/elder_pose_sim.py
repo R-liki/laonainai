@@ -35,8 +35,12 @@ class ActorPath:
     def __init__(self, spec: dict):
         self.loop_s = float(spec["loop_s"])
         self.wps = [(float(t), float(x), float(y), float(yaw) * RAD) for t, x, y, yaw in spec["waypoints"]]
-        if len(self.wps) < 2 or self.loop_s <= 0:
+        if len(self.wps) < 2 or not math.isfinite(self.loop_s) or self.loop_s <= 0:
             raise ValueError("actor 轨迹至少两个航点且 loop_s > 0")
+        for (t0, *_), (t1, *_) in zip(self.wps, self.wps[1:]):
+            dt = t1 - t0
+            if not math.isfinite(dt) or dt <= 0:  # 防止 dt=0 除零 / 逆序时间
+                raise ValueError("actor 航点时间必须严格递增")
         self.speed = [math.hypot(self.wps[i + 1][1] - self.wps[i][1], self.wps[i + 1][2] - self.wps[i][2]) / (self.wps[i + 1][0] - self.wps[i][0])
                       for i in range(len(self.wps) - 1)]
 
@@ -46,7 +50,7 @@ class ActorPath:
         for i in range(len(self.wps) - 1):
             t0, x0, y0, a0 = self.wps[i]
             t1, x1, y1, a1 = self.wps[i + 1]
-            if t0 <= u < t1:
+            if t0 <= u < t1 and t1 > t0:
                 f = (u - t0) / (t1 - t0)
                 return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, _lerp_yaw(a0, a1, f), self.speed[i]
         return self.wps[-1][1], self.wps[-1][2], self.wps[-1][3], 0.0
@@ -60,7 +64,12 @@ class ElderPoseSim(Node):
         self.declare_parameter("publish_hz", 10.0)
         path_file = self.get_parameter("path_file").value
         hz = float(self.get_parameter("publish_hz").value)
-        spec = json.load(open(path_file, encoding="utf-8"))
+        if not math.isfinite(hz) or hz <= 0:
+            self.get_logger().warning(f"publish_hz={hz} 无效, 回退到 10.0 Hz")
+            hz = 10.0
+        self.period = 1.0 / hz
+        with open(path_file, encoding="utf-8") as f:
+            spec = json.load(f)
         self.paths = {eid: ActorPath(s) for eid, s in spec.items()}
         if not self.paths:
             self.get_logger().warning(f"{path_file} 里没有可动老人轨迹, 节点空转")
@@ -69,7 +78,6 @@ class ElderPoseSim(Node):
         self.pubs = {eid: self.create_publisher(PoseStamped, f"/home/sim/elder/{eid}/pose", qos) for eid in self.paths}
         self.tf = TransformBroadcaster(self)
         self.last_pub = -1.0
-        self.period = 1.0 / hz
         # gazebo_ros 发布的 /clock 是 BEST_EFFORT: 订阅端也必须是 BEST_EFFORT, 否则 QoS 不兼容收不到
         clock_qos = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, durability=DurabilityPolicy.VOLATILE, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(Clock, "/clock", self.on_clock, clock_qos)

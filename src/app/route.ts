@@ -1,4 +1,4 @@
-// 本项目按要求不做前端页面: 根路径返回接口目录(JSON)。
+// 根路径返回接口目录，家属端页面见 /family。
 import { DISCLAIMER } from "@/server/core/config";
 import { routes } from "@/server/api/routes";
 

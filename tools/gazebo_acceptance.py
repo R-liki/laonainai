@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 import urllib.error
@@ -40,12 +41,21 @@ class Rig:
         self.setter = self.node.create_client(SetEntityState, "/sim/set_entity_state")
 
     def call(self, path, body=None):
-        req = urllib.request.Request(f"{self.base}/api/{path}", data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"})
+        headers = {"content-type": "application/json"}
+        token = os.environ.get("HOME_CARE_API_TOKEN")
+        if token:
+            headers["x-api-key"] = token
+        req = urllib.request.Request(f"{self.base}/api/{path}", data=None if body is None else json.dumps(body).encode(), headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 return json.load(r)
         except urllib.error.HTTPError as err:
-            return json.load(err)
+            with err:
+                try:
+                    payload = json.load(err)
+                except ValueError:  # 非 JSON 错误页(例如反向代理 502)
+                    return {"ok": False, "message": f"HTTP {err.code} {err.reason}"}
+                return payload if isinstance(payload, dict) else {"ok": False, "message": f"HTTP {err.code} 非对象响应"}
 
     def spin(self, seconds):
         end = time.time() + seconds
@@ -75,8 +85,13 @@ class Rig:
         half = math.radians(it["yaw_deg"]) / 2
         st.pose.orientation.z, st.pose.orientation.w = math.sin(half), math.cos(half)
         fut = self.setter.call_async(SetEntityState.Request(state=st))
+        deadline = time.time() + 10
         while not fut.done():
+            if time.time() > deadline:
+                raise TimeoutError(f"SetEntityState 服务无响应: {iid}")
             rclpy.spin_once(self.node, timeout_sec=0.05)
+        if fut.exception() is not None:
+            raise RuntimeError(f"SetEntityState 调用失败: {fut.exception()}")
         self.spin(0.5)
 
     def in_tray(self, iid):

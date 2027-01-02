@@ -11,15 +11,26 @@ import time
 from geometry_msgs.msg import Twist
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
+from sensor_msgs.msg import Image
 from std_msgs.msg import Empty, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from . import topics
 
-DETECT_TIMEOUT_S = 12.0  # 墙钟; 无 GPU 仿真时相机帧率低
+DETECT_TIMEOUT_S = 12.0  # 墙钟下限; 无 GPU 仿真时相机帧率低
+DETECT_TIMEOUT_MAX_S = 30.0
+FRAME_INTERVAL_ALPHA = 0.3  # 相机帧间隔 EWMA 平滑系数
+CAMERA_TOPIC = "/head_camera/image_raw"
+
+
+def detect_timeout_for(frame_interval: float | None) -> float:
+    """按实测相机帧间隔放宽识别超时: max(12.0, 0.3 + 3*interval + 2.0), 上限 30 s; 无测量时保持 12 s 下限。"""
+    if frame_interval is None or frame_interval <= 0:
+        return DETECT_TIMEOUT_S
+    return min(DETECT_TIMEOUT_MAX_S, max(DETECT_TIMEOUT_S, 0.3 + 3.0 * frame_interval + 2.0))
 
 
 def yaw_of(q) -> float:
@@ -37,6 +48,10 @@ class Nav2Executor:
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
         node.create_subscription(String, topics.ITEM_POSE, self._on_item, 10)
+        # 订阅相机帧只测帧间隔(不处理图像), 用于把识别超时适配到实际帧率
+        self.frame_interval: float | None = None
+        self._last_frame_at: float | None = None
+        node.create_subscription(Image, CAMERA_TOPIC, self._on_image, qos_profile_sensor_data)
         self.items = {}
         self.started_sim = 0.0
         self.action = None
@@ -46,9 +61,28 @@ class Nav2Executor:
         self.seq = 0  # 用于丢弃过期回调
 
     def _on_item(self, msg: String):
-        d = json.loads(msg.data)
-        self.items.setdefault(d["id"], []).append((d["stamp"], [d["x"], d["y"], d["z"], d["yaw_deg"]]))
-        del self.items[d["id"]][:-5]
+        try:
+            d = json.loads(msg.data)
+            item_id = d["id"]
+            stamp = float(d["stamp"])
+            pose = [float(d["x"]), float(d["y"]), float(d["z"]), float(d["yaw_deg"])]
+        except (ValueError, TypeError, KeyError) as err:
+            self.node.get_logger().warning(f"忽略非法 item_pose JSON: {err}")
+            return
+        self.items.setdefault(item_id, []).append((stamp, pose))
+        del self.items[item_id][:-5]
+
+    def _on_image(self, _msg):
+        now = time.monotonic()
+        if self._last_frame_at is not None:
+            dt = now - self._last_frame_at
+            if 0.0 < dt < DETECT_TIMEOUT_MAX_S:
+                self.frame_interval = dt if self.frame_interval is None else (
+                    (1.0 - FRAME_INTERVAL_ALPHA) * self.frame_interval + FRAME_INTERVAL_ALPHA * dt)
+        self._last_frame_at = now
+
+    def detect_timeout(self) -> float:
+        return detect_timeout_for(self.frame_interval)
 
     def _now(self) -> float:
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -61,6 +95,11 @@ class Nav2Executor:
         v = t.transform.translation
         return [v.x, v.y, yaw_of(t.transform.rotation)]
 
+    def _nav_fail(self, message: str):
+        """导航失败也带 pose=[x,y,yawDeg](TF 可用时), 与后端契约一致。"""
+        pose = self._robot_pose()
+        self.result = {"success": False, "message": message, **({"pose": pose} if pose else {})}
+
     def start(self, action: dict):
         self.seq += 1
         seq = self.seq
@@ -68,8 +107,8 @@ class Nav2Executor:
         self.started_sim = self._now()
         kind = action["kind"]
         if kind == "navigate":
-            if not self.nav.wait_for_server(timeout_sec=1.0):
-                self.result = {"success": False, "message": "Nav2 未就绪"}
+            if not self.nav.server_is_ready():  # 非阻塞: 不在回调里等服务器
+                self._nav_fail("Nav2 未就绪")
                 return
             goal = NavigateToPose.Goal()
             g = action["goal"]
@@ -80,20 +119,28 @@ class Nav2Executor:
             goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = math.sin(half), math.cos(half)
             self.nav.send_goal_async(goal).add_done_callback(lambda f: self._accepted(seq, f))
         elif kind in self.arm:
-            self.arm_target.publish(String(data=json.dumps({"kind": kind, "joints": action.get("joints"), "width": action.get("width")})))
-            if not self.arm[kind].wait_for_service(timeout_sec=1.0):
+            if not self.arm[kind].service_is_ready():  # 非阻塞: 不在回调里等服务器
                 self.result = {"success": False, "message": f"机械臂服务未就绪: {kind}"}
                 return
+            payload = {"kind": kind, "joints": action.get("joints"), "width": action.get("width"),
+                       "actionId": action.get("actionId"), "seq": seq}
+            self.arm_target.publish(String(data=json.dumps(payload)))
             self.arm[kind].call_async(Trigger.Request()).add_done_callback(lambda f: self._arm_done(seq, f))
 
     def _accepted(self, seq, future):
-        handle = future.result()
+        try:
+            handle = future.result()
+        except Exception as err:  # noqa: BLE001 - 回调异常也要落到失败结果
+            if seq == self.seq:
+                self.node.get_logger().warning(f"发送导航目标失败: {err}")
+                self._nav_fail(f"发送导航目标失败: {err}")
+            return
         if seq != self.seq:
             if handle.accepted:
                 handle.cancel_goal_async()  # 过期目标立即取消
             return
         if not handle.accepted:
-            self.result = {"success": False, "message": "目标被拒绝"}
+            self._nav_fail("目标被拒绝")
             return
         self.goal_handle = handle
         handle.get_result_async().add_done_callback(lambda f: self._nav_done(seq, f))
@@ -102,8 +149,14 @@ class Nav2Executor:
         if seq != self.seq:
             return
         pose = self._robot_pose()
-        if future.result().status != 4 or pose is None:  # 4 = SUCCEEDED
-            self.result = {"success": False, "message": "导航失败或无法获取位姿"}
+        try:
+            status = future.result().status
+        except Exception as err:  # noqa: BLE001 - 回调异常也要落到失败结果
+            self.node.get_logger().warning(f"导航结果异常: {err}")
+            self._nav_fail(f"导航结果异常: {err}")
+            return
+        if status != 4 or pose is None:  # 4 = SUCCEEDED
+            self._nav_fail("导航失败或无法获取位姿")
             return
         g = self.action["goal"]
         err_deg = abs((pose[2] - g["yawDeg"] + 540) % 360 - 180)
@@ -111,9 +164,13 @@ class Nav2Executor:
                        "arrival_error_m": math.hypot(pose[0] - g["x"], pose[1] - g["y"])}
 
     def _arm_done(self, seq, future):
-        if seq == self.seq:
+        if seq != self.seq:
+            return
+        try:
             res = future.result()
-            self.result = {"success": bool(res.success), "message": res.message[:200]}
+            self.result = {"success": bool(res.success), "message": str(res.message or "")[:200]}
+        except Exception as err:  # noqa: BLE001 - 服务调用失败也必须给出终态
+            self.result = {"success": False, "message": f"机械臂调用失败: {err}"[:200]}
 
     def cancel(self):
         self.seq += 1
@@ -132,7 +189,7 @@ class Nav2Executor:
                 # 同时上报此刻机器人位姿: AMCL 在到位后可能又修正过, 混用两个时刻会让抓取点偏移
                 pose = self._robot_pose()
                 return {"success": True, "item_pose": seen[-1], **({"pose": pose} if pose else {})}
-            if time.monotonic() - self.started > DETECT_TIMEOUT_S:
+            if time.monotonic() - self.started > self.detect_timeout():
                 return {"success": False, "message": "超时未识别到目标"}
             return None
         return self.result

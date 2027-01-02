@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from home_care_bridge.marker_math import item_pose, rotate  # noqa: E402
 
-K = [985.0, 0, 640.0, 0, 985.0, 480.0, 0, 0, 1]
+K = [492.4, 0, 320.0, 0, 492.4, 240.0, 0, 0, 1]
 POS = (2.2, 2.27, 1.10)
 
 

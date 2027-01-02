@@ -26,9 +26,9 @@ def model(name: str, x: float, y: float, z: float, geom: str, color: str, yaw: f
 def actor(e: dict) -> str:
     """可动老人: 皮肤和动画都用 Gazebo 自带的官方骨骼动画文件; 轨迹由唯一真源的航点表给出, 循环播放。"""
     a = L.ACTORS[e["id"]]
-    skin = f"file://{L.ACTOR_SKIN}"
-    if not Path(L.ACTOR_SKIN).exists():
-        raise SystemExit(f"官方骨骼动画文件不存在: {L.ACTOR_SKIN} (请确认 gazebo11 已安装)")
+    skin = L.ACTOR_SKIN if "://" in L.ACTOR_SKIN else f"file://{L.ACTOR_SKIN}"
+    if skin.startswith("file://") and not Path(skin[len("file://"):]).exists():
+        raise SystemExit(f"骨骼动画文件不存在: {skin} (请确认 walk.dae 已打包)")
     t0, x0, y0, yaw0 = a["waypoints"][0]
     wps = "".join(f"<waypoint><time>{t:.3f}</time><pose>{x:.3f} {y:.3f} 0 0 0 {math.radians(yaw):.5f}</pose></waypoint>"
                   for t, x, y, yaw in a["waypoints"])
@@ -129,7 +129,7 @@ def main() -> None:
              + "".join(parts) + "  </world>\n</sdf>\n")
     ET.fromstring(world)  # XML 合法性
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(world)
+    OUT.write_text(world, encoding="utf-8", newline="\n")
     print(f"world with {len(parts)} models -> {OUT}")
 
 

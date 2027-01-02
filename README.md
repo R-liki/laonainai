@@ -9,7 +9,7 @@
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M0 | 基线落地（本仓库 + 本机 Gazebo 验收） | ✅ 完成：vitest 92/92，巡检 4/4，取物 3/3 |
+| M0 | 基线落地（本仓库 + 本机 Gazebo 验收） | ✅ 完成：vitest 92/92（M0 基线；当前 115/115），巡检 4/4，取物 3/3 |
 | M1 | 可动老人（官方 actor）+ 卧床老人 + 导航可视化 | ✅ 完成：巡检 2 圈 8/8，到位误差均值 3.0 cm |
 | M2 | 语音闭环（ASR / TTS / 唤醒） | 未开始 |
 | M3 | LLM 对话与意图（默认关闭，可插拔） | 未开始 |
@@ -36,7 +36,7 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 
 - `scripts/enter_laonainai.sh` 打开一个干净环境的交互终端。
 - 没有 apt ROS 的机器仍可用 RoboStack 方式：`bash tools/setup_ros_env.sh`（约 10 GB），再 `xvfb-run -a ros2 launch home_care_gazebo home_sim.launch.py`。
-- 首次启动后端自动建表。局域网访问请设置 `HOME_CARE_API_TOKEN`，请求带 `x-api-key`。`GET /` 返回全部接口清单。
+- 首次启动后端自动建表。局域网访问请设置 `HOME_CARE_API_TOKEN`，请求带 `x-api-key`；设置了令牌时，`/family` 页面在右上角输入令牌登录（`POST /api/auth` → HttpOnly cookie `home_care_token`）以便 SSE 推送可用。`GET /api/health` 仍是无需鉴权的本机就绪探针。`GET /` 返回全部接口清单。
 
 ## 常用接口（POST 一律 `Content-Type: application/json`）
 
@@ -63,7 +63,7 @@ bash scripts/stop_all.sh                   # 统一停止，避免残留进程�
 npx vitest run                                              # 引擎 + 随机压力（不需要服务）
 HOME_CARE_URL=http://127.0.0.1:3000 npx vitest run          # 加上 HTTP/数据库（会清空数据）
 python3 tools/smoke_home_core.py --rounds 10                # 三幕连续批跑（会清空数据）
-python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 7 个场景（会清空数据）
+python3 tools/emergency_scenarios.py --out docs/evidence/emergency_scenarios.txt   # 紧急联系 7 组场景 / 9 项断言（会清空数据）
 node tools/family_page_check.mjs --out docs/evidence      # 家属端页面浏览器实测（Firefox + geckodriver；会清空数据并截图）
 python3 tools/check_home_geometry.py && python3 tools/arm_reachability.py
 python3 tools/export_layout.py --check

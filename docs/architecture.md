@@ -58,12 +58,18 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 
 ## 家属端页面
 
-`src/app/family/page.tsx`(路由 `/family`,纯客户端):`GET /api/state` 每 1 s 轮询兜底 + `GET /api/events/stream`(服务端每 0.8 s 读事件表)事件到达立即刷新,告警 → 横幅本机实测 ≤ 0.5 s。红色横幅 = 有 `triggered` 呼叫(拨打 120 / 停止呼叫 / 我已处理);琥珀色横幅 = 机器人正在询问(带拨号倒计时);老人卡片带"标记已处理";底部可折叠演示控制台(手环模式 / 老人回答)。局域网访问时口令填在页面右上角,存浏览器 localStorage。
+`src/app/family/page.tsx`(路由 `/family`,纯客户端):`GET /api/state` 每 1 s 轮询兜底 + `GET /api/events/stream`(服务端每 0.8 s 读事件表)事件到达立即刷新,告警 → 横幅本机实测 ≤ 0.5 s。红色横幅 = 有 `triggered` 呼叫(拨打 120 / 停止呼叫 / 我已处理);琥珀色横幅 = 机器人正在询问(带拨号倒计时);老人卡片带"标记已处理";底部可折叠演示控制台(手环模式 / 老人回答)。局域网访问时口令填在页面右上角,经 `POST /api/auth` 下发 HttpOnly cookie `home_care_token`(SameSite=Lax; Path=/),同源 fetch 与 EventSource 自动携带,不再使用 localStorage。
 
 ## 仿真场景里的人
 | 老人 | 实现 | 碰撞 / 导航 |
 |---|---|---|
-| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(`/usr/share/gazebo-11/media/models/`), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
+| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(`/usr/share/gazebo-11/media/models/`；计划复制打包进 `models/elder_actor/`，见下), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
 | A02(卧室, 卧床) | `models/elder_bed`(医护 `ElderLadyPatient` 的只读复制件, 仅视觉) | 碰撞由 world 里的"床盒子"负责(只留碰撞、不显示), 雷达/地图/物理一致 |
 
 `tools/check_home_geometry.py` 会校验老人轨迹不穿墙穿家具、步速 ≤ 0.35 m/s、床模型外接框在房间内。
+
+## 资产来源与打包（计划，尚未在本检出生效）
+
+- **`models/elder_actor/`（新增，计划）**：把 Gazebo Classic 11 自带的官方动画 `walk.dae` 从 `/usr/share/gazebo-11/media/models/` **复制**进 `home_care_ws/src/home_care_gazebo/models/elder_actor/`，world 中的 actor 改为引用仓库内副本，不再依赖系统目录（与"医护模型复制出来用"同一原则，来源与许可见 [CREDITS](CREDITS.md)）。当前检出的 `worlds/home.world` 仍引用 `/usr/share/gazebo-11/media/models/walk.dae`。
+- **`models/elder_bed/` 贴图压缩（计划）**：压缩/重编码模型贴图以减小体积，**仅视觉变更**，网格几何与碰撞（world 中的"床盒子"）保持不变、A02 仍只做视觉展示；来源与许可不变。
+- 上述两项连同相机 640×480、Nav2 `inflation_radius` 0.40→0.30、机械臂轨迹节奏属于同一批真值 / 行为参数变更；变更后的实测口径见 [metrics](metrics.md) 顶部「真值变更与复测口径」。

@@ -14,13 +14,16 @@ if [ -d "$HOME/.local/node22/bin" ]; then
   esac
 fi
 
-# ROS 2 Humble：优先 apt 安装；没有则退回 RoboStack 环境（tools/setup_ros_env.sh 生成）
-if [ -f /opt/ros/humble/setup.bash ]; then
-  source /opt/ros/humble/setup.bash
+# ROS 2 Humble：优先 HOME_CARE_ROS（RoboStack 根目录），默认 /opt/ros/humble（apt 安装）
+_LNN_ROS_ROOT="${HOME_CARE_ROS:-/opt/ros/humble}"
+if [ -f "$_LNN_ROS_ROOT/env.sh" ]; then
+  source "$_LNN_ROS_ROOT/env.sh"
+elif [ -f "$_LNN_ROS_ROOT/setup.bash" ]; then
+  source "$_LNN_ROS_ROOT/setup.bash"
 elif [ -f "$HOME/home_care_ros/env.sh" ]; then
   source "$HOME/home_care_ros/env.sh"
 else
-  echo "[env.sh] 未找到 ROS 2 Humble（/opt/ros/humble 或 ~/home_care_ros）" >&2
+  echo "[env.sh] 未找到 ROS 2 Humble（HOME_CARE_ROS=$_LNN_ROS_ROOT 或 ~/home_care_ros）" >&2
 fi
 
 export TURTLEBOT3_MODEL=waffle_pi
@@ -30,13 +33,17 @@ export GAZEBO_MODEL_DATABASE_URI=""       # 不联网拉模型库，避免启动
 
 # Gazebo 模型路径：本仓库 models/ + TurtleBot3 自带模型
 _LNN_MODELS="$LAONAINAI_ROOT/home_care_ws/src/home_care_gazebo/models"
-if [ -d /opt/ros/humble/share/turtlebot3_gazebo/models ]; then
-  export GAZEBO_MODEL_PATH="/opt/ros/humble/share/turtlebot3_gazebo/models${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
+_LNN_TB3_MODELS="$_LNN_ROS_ROOT/share/turtlebot3_gazebo/models"
+if [ -n "${HOME_CARE_ROS:-}" ] && [ -d "$HOME_CARE_ROS/mamba/envs/hc/share/turtlebot3_gazebo/models" ]; then
+  _LNN_TB3_MODELS="$HOME_CARE_ROS/mamba/envs/hc/share/turtlebot3_gazebo/models"
+fi
+if [ -d "$_LNN_TB3_MODELS" ]; then
+  export GAZEBO_MODEL_PATH="$_LNN_TB3_MODELS${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
 fi
 if [ -d "$_LNN_MODELS" ]; then
   export GAZEBO_MODEL_PATH="$_LNN_MODELS${GAZEBO_MODEL_PATH:+:$GAZEBO_MODEL_PATH}"
 fi
-unset _LNN_MODELS
+unset _LNN_MODELS _LNN_TB3_MODELS _LNN_ROS_ROOT
 
 # 本工作区（colcon build 之后才有）
 if [ -f "$LAONAINAI_ROOT/home_care_ws/install/setup.bash" ]; then

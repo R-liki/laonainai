@@ -30,7 +30,7 @@ def main() -> None:
     (OUT / "home.pgm").write_bytes(f"P5\n{nx} {ny}\n255\n".encode() + b"".join(rows))
     (OUT / "home.yaml").write_text(
         f"image: home.pgm\nmode: trinary\nresolution: {RES}\norigin: [{-MARGIN}, {-MARGIN}, 0.0]\n"
-        "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
+        "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n", encoding="utf-8", newline="\n")
     print(f"map {nx}x{ny} -> {OUT}")
 
 

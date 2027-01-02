@@ -5,4 +5,8 @@ install(DIRECTORY config launch maps rviz urdf worlds DESTINATION share/${PROJEC
 # 老人等 Gazebo 模型(医护工作区模型的只读副本); world 里的 model:// 引用靠 launch 把它加进 GAZEBO_MODEL_PATH
 install(DIRECTORY models DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/elder_pose_sim.py DESTINATION lib/${PROJECT_NAME} RENAME elder_pose_sim)
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_actor_path test/test_actor_path.py)
+endif()
 ament_package()
