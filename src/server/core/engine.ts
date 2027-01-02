@@ -334,12 +334,15 @@ export class Engine {
     this.sampleAll();
     tickAlerts(this);
     this.medClock();
-    // 每步只调度一次: 先处理本步新产生的告警/服药任务(抢占、挂起), 再推进动作与任务 tick。
-    // 进度/任务完成引起的下一次调度在下一步开始时生效, 优先级/挂起/恢复语义不变。
+    // 先调度本步新产生的告警/服药任务; 动作完成或任务在 tick 中结束时当步立即补调度,
+    // 否则挂起任务要多等一步(0.5 s)才恢复, 且期间会对外暴露无活动任务的空档。
+    // 导航计划已按起止点缓存(planNavCached), 同一状态重复调度不会重复跑 A*。
     this.schedule();
     this.progressAction();
+    this.schedule();
     const active = this.activeTask();
     if (active) handlers[active.kind].tick?.(this, active);
+    this.schedule();
     this.battery(dtMs / 1000);
     const r = this.s.robot;
     r.light = r.estop || Object.keys(this.s.alerts).length ? "red" : this.activeTask() ? "green" : "blue";

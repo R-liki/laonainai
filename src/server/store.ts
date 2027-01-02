@@ -10,6 +10,7 @@ import { emergencyCallProvider } from "./core/emergency";
 import { Engine, STEP_MS } from "./core/engine";
 import { LAYOUT } from "./core/layout";
 import { STATE_VERSION, type Effect, type EngineState } from "./core/types";
+import { ensureSchema } from "./ensure-schema";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const MAX_CATCH_UP_MS = 120_000;
