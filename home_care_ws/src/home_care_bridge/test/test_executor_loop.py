@@ -95,3 +95,65 @@ def test_permanent_rejection_is_consumed_without_retry():
     assert loop.post_failures == 0
     loop.tick()
     assert ex.starts == [ACTION]
+
+
+class FlakyExecutor(FakeExecutor):
+    def __init__(self, fail_start=0, fail_poll=0, fail_cancel=0):
+        super().__init__()
+        self.fail_start = fail_start
+        self.fail_poll = fail_poll
+        self.fail_cancel = fail_cancel
+
+    def start(self, action):
+        super().start(action)
+        if self.fail_start:
+            self.fail_start -= 1
+            raise RuntimeError("bad action goal")
+
+    def poll(self):
+        if self.fail_poll:
+            self.fail_poll -= 1
+            raise RuntimeError("poll crash")
+        return super().poll()
+
+    def cancel(self):
+        super().cancel()
+        if self.fail_cancel:
+            self.fail_cancel -= 1
+            raise RuntimeError("cancel crash")
+
+
+def test_executor_start_exception_does_not_crash_and_retries_after_backoff():
+    api, ex = FakeApi(), FlakyExecutor(fail_start=1)
+    loop = BridgeLoop(api, ex, backoff_base_s=0.5)
+    loop.tick()  # start 抛异常也不向外抛
+    assert ex.starts == [ACTION]
+    assert loop.current_id is None and loop.reported_id is None
+    assert loop.retry_at > time.monotonic()
+    loop.tick()  # 退避窗口内不重发
+    assert ex.starts == [ACTION]
+    loop.retry_at = 0.0
+    loop.tick()  # 退避结束后重新派发
+    assert ex.starts == [ACTION, ACTION]
+    assert loop.reported_id == "a1"
+
+
+def test_executor_poll_and_cancel_exceptions_do_not_crash_loop():
+    api, ex = FakeApi(), FlakyExecutor(fail_poll=1, fail_cancel=2)
+    loop = BridgeLoop(api, ex, backoff_base_s=0.0)
+    loop.tick()  # poll 抛异常 -> 走退避与 cancel(cancel 也抛异常) 均不外抛
+    assert loop.current_id is None
+    loop.retry_at = 0.0
+    loop.tick()  # 后续仍能正常恢复并消费
+    assert loop.reported_id == "a1"
+
+
+def test_non_dict_api_response_does_not_crash_loop():
+    class BadApi(FakeApi):
+        def get(self, path):
+            return ["unexpected"]
+
+    ex = FlakyExecutor(fail_cancel=1)
+    loop = BridgeLoop(BadApi(), ex, watchdog_s=0.0)
+    loop.tick()  # watchdog 超时且 _drop 里 cancel 抛异常, 都不应导致 tick 崩溃
+    assert loop.current_id is None

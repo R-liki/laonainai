@@ -58,6 +58,7 @@ class Nav2Executor:
         self.goal_handle = None
         self.result = None
         self.started = 0.0
+        self.nav_goal_pending = None
         self.seq = 0  # 用于丢弃过期回调
 
     def _on_item(self, msg: String):
@@ -100,24 +101,33 @@ class Nav2Executor:
         pose = self._robot_pose()
         self.result = {"success": False, "message": message, **({"pose": pose} if pose else {})}
 
-    def start(self, action: dict):
-        self.seq += 1
-        seq = self.seq
-        self.action, self.result, self.goal_handle, self.started = action, None, None, time.monotonic()
-        self.started_sim = self._now()
-        kind = action["kind"]
-        if kind == "navigate":
-            if not self.nav.server_is_ready():  # 非阻塞: 不在回调里等服务器
-                self._nav_fail("Nav2 未就绪")
-                return
+    def _send_nav_goal(self, g: dict, seq: int):
+        if not isinstance(g, dict) or not {"x", "y", "yawDeg"}.issubset(g):
+            self._nav_fail("导航目标缺少 x/y/yawDeg")
+            return
+        try:
             goal = NavigateToPose.Goal()
-            g = action["goal"]
             goal.pose.header.frame_id = "map"
             goal.pose.header.stamp = self.node.get_clock().now().to_msg()
             goal.pose.pose.position.x, goal.pose.pose.position.y = float(g["x"]), float(g["y"])
             half = math.radians(g["yawDeg"]) / 2
             goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = math.sin(half), math.cos(half)
             self.nav.send_goal_async(goal).add_done_callback(lambda f: self._accepted(seq, f))
+        except Exception as err:  # noqa: BLE001 - 目标序列化/发送异常也落到失败结果
+            self.node.get_logger().warning(f"构造或发送导航目标失败: {err}")
+            self._nav_fail(f"构造或发送导航目标失败: {err}")
+
+    def start(self, action: dict):
+        self.seq += 1
+        seq = self.seq
+        self.action, self.result, self.goal_handle, self.started = action, None, None, time.monotonic()
+        self.nav_goal_pending = None
+        self.started_sim = self._now()
+        kind = action["kind"]
+        if kind == "navigate":
+            # 非阻塞等待 Nav2 就绪: start_all.sh 在 bridge 出现即切 external, 此时 Nav2 lifecycle 可能还在激活;
+            # 未就绪的目标挂起到 poll() 中轮询下发, 避免把启动期竞态变成任务失败与重试次数消耗。
+            self.nav_goal_pending = action.get("goal")
         elif kind in self.arm:
             if not self.arm[kind].service_is_ready():  # 非阻塞: 不在回调里等服务器
                 self.result = {"success": False, "message": f"机械臂服务未就绪: {kind}"}
@@ -174,6 +184,7 @@ class Nav2Executor:
 
     def cancel(self):
         self.seq += 1
+        self.nav_goal_pending = None
         if self.goal_handle:
             self.goal_handle.cancel_goal_async()
         if self.action and self.action["kind"] in self.arm:
@@ -182,6 +193,17 @@ class Nav2Executor:
         self.action = self.goal_handle = self.result = None
 
     def poll(self):
+        if self.action and self.action["kind"] == "navigate" and self.nav_goal_pending is not None:
+            if self.nav.server_is_ready():
+                g, seq = self.nav_goal_pending, self.seq
+                self.nav_goal_pending = None
+                self._send_nav_goal(g, seq)
+            elif time.monotonic() - self.started > min(float(self.action.get("timeoutS") or 180.0), 30.0):
+                self.nav_goal_pending = None
+                self._nav_fail("Nav2 在 30 s 内未就绪")
+            else:
+                return None
+            return self.result
         if self.action and self.action["kind"] == "detect":
             # 停稳后的新帧(留 0.3 s), 取两帧一致才采信
             seen = [p for t, p in self.items.get(self.action["itemId"], []) if t >= self.started_sim + 0.3]
