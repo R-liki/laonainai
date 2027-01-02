@@ -665,6 +665,45 @@ describe.skipIf(!TEST_URL)("强制模式(配置了 family / caregiver / admin �
     expect((await call("GET", "whoami", undefined, C)).body).toMatchObject({ role: "caregiver", level: 2, capabilities: { names: true, rawVitals: true, admin: false } });
   });
 
+  it("F8(VM 实测): 设备上报(手环读数 / 人体检测)只许管理员; 文本注入(voice / chat)护理及以上; 老人大屏固定回答家属可用", async () => {
+    expect((await call("POST", "reset", { clock: "manual" }, A)).body.ok).toBe(true);
+    for (const [m, p, b] of [["POST", "voice", { text: "帮我拿遥控器" }], ["POST", "chat", { text: "你好" }], ["POST", "bracelet/ingest", { device_id: "A01", hr: 80, spo2: 98, battery: 90 }], ["POST", "person", { detected: true }]] as const) {
+      const r = await call(m, p, b, F);
+      expect([m, p, r.status, r.body.code], `${m} ${p}`).toEqual([m, p, 403, "forbidden"]); // 家属令牌不能冒充老人开口, 也不能伪造手环读数
+    }
+    expect((await call("POST", "voice", { text: "帮我拿遥控器" }, C)).status).toBe(200); // 护理端演示控制台可以文本注入
+    expect(await call("POST", "chat", { text: "你好" }, C)).toMatchObject({ status: 409, body: { code: "llm_disabled" } }); // 角色够, 只是 LLM 没开
+    for (const [m, p, b] of [["POST", "bracelet/ingest", { device_id: "A01", hr: 80, spo2: 98, battery: 90 }], ["POST", "person", { detected: true }]] as const) {
+      expect((await call(m, p, b, C)).status, `${m} ${p}`).toBe(403);
+      expect((await call(m, p, b, A)).status, `${m} ${p}`).toBe(200); // 机器人桥(管理员令牌)照常
+    }
+    expect((await call("POST", "elder/reply", { reply: "repeat" }, F)).status).toBe(200); // /screen 的「再说一遍」: 走专用接口, 家属令牌可用
+    expect(await call("POST", "elder/reply", { reply: "我还没吃" }, F)).toMatchObject({ status: 400, body: { code: "invalid" } }); // 只认枚举, 不能借它注入任意文本
+  });
+
+  it("F6(VM 实测): LLM 陪伴对话的上下文按调用方隔离: 护理端注入的原话不会出现在管理员的请求里(家属令牌连 chat 都是 403); 同一调用方的历史保留", async () => {
+    expect((await call("POST", "reset", { clock: "manual" }, A)).body.ok).toBe(true);
+    expect((await call("POST", "llm/mock", { kind: "chat", response: '{"reply":"我在呢。","is_symptom":false,"needs_human_help":false,"mentions_dosage":false,"gives_diagnosis":false}', times: 5 }, A)).body.ok).toBe(true);
+    expect((await call("POST", "llm", { mode: "mock" }, A)).body.enabled).toBe(true);
+    const { getLlm } = await import("@/server/llm/service");
+    const callsOf = () => (getLlm() as unknown as { mock: { calls: { messages: unknown }[] } }).mock.calls;
+    try {
+      callsOf().length = 0;
+      expect((await call("POST", "chat", { text: "我叫阿明，喜欢喝普洱茶" }, C)).status).toBe(200);
+      expect((await call("POST", "chat", { text: "今天天气怎么样" }, A)).status).toBe(200);
+      const [cg1, adm1] = callsOf().map((c) => JSON.stringify(c.messages));
+      expect(cg1).toContain("阿明"); // 护理端自己的请求里有自己的话
+      expect(adm1).not.toContain("阿明"); // 管理员(机器人)的请求里没有
+      expect((await call("POST", "chat", { text: "我刚才说了什么" }, C)).status).toBe(200);
+      expect(JSON.stringify(callsOf()[2].messages)).toContain("阿明"); // 同一调用方: 自己的历史还在
+      expect((await call("POST", "chat", { text: "再说一句" }, A)).status).toBe(200);
+      expect(JSON.stringify(callsOf()[3].messages)).not.toContain("阿明");
+    } finally {
+      await call("POST", "llm/mock", {}, A);
+      await call("POST", "llm", { mode: "off" }, A);
+    }
+  });
+
   it("GET /api/events?latest=N: 最近 N 条按 id 升序返回(limit 取的是最早的 N 条); 两者同给以 latest 为准; 与 after 同给 400; 上限与 limit 相同; next = 最新一条的 id", async () => {
     expect((await call("POST", "reset", { clock: "manual" }, A)).body.ok).toBe(true); // 手动时钟: 引擎不随时间推进, 事件表只随下面的调用变化
     const texts = ["唱首歌", "讲个笑话", "背首诗"]; // 规则认不出: 只记 voice_in(第一次还有一条播报), 不产生任务

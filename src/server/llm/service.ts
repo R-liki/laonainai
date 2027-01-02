@@ -24,6 +24,7 @@ export interface LlmStatus extends ReturnType<typeof llmPublic> {
 
 const HISTORY_TURNS = 4;
 const HISTORY_TTL_MS = 10 * 60_000;
+const HISTORY_SESSIONS = 50;
 const PLAN_TTL_MS = 60_000;
 
 /** 后台抓取规划的结果: strategy 为 null 时 reason 说明原因(llm_invalid_output / 请求错误码 / llm_error)。 */
@@ -33,7 +34,17 @@ export class LlmService {
   private client: LlmClient | null = null;
   private readonly mock = new MockLlmClient();
   private readonly plans = new Map<string, { p: Promise<void>; done: boolean; value: GraspOutcome }>();
-  private turns: { turn: ChatTurn; at: number }[] = [];
+  /** 对话历史按会话隔离(角色 | 调用方), 每个会话各自保留最近几轮; 上限 HISTORY_SESSIONS 个会话, 超出丢最早建立的(Map 插入序, 不按最近使用)。 */
+  private readonly histories = new Map<string, { turn: ChatTurn; at: number }[]>();
+  private history(session: string): { turn: ChatTurn; at: number }[] {
+    let h = this.histories.get(session);
+    if (!h) {
+      h = [];
+      this.histories.set(session, h);
+      if (this.histories.size > HISTORY_SESSIONS) this.histories.delete(this.histories.keys().next().value!);
+    }
+    return h;
+  }
 
   constructor(public settings: LlmSettings) {
     this.rebuild();
@@ -80,7 +91,7 @@ export class LlmService {
 
   clearMock(): LlmStatus {
     this.mock.clear();
-    this.turns = [];
+    this.histories.clear();
     return this.status();
   }
 
@@ -99,15 +110,20 @@ export class LlmService {
   }
 
   /** 陪伴对话: 带护栏。未启用 / 出错时 replyBy = fallback, 动作只由原话关键词决定。 */
-  async chat(text: string, ctx: ChatContext): Promise<ChatOutcome> {
+  /** 陪伴对话。session = 会话键(路由层传"角色|调用方"): 不同调用方的原话互不进入对方的对话历史(F6)。 */
+  async chat(text: string, ctx: ChatContext, session = "default"): Promise<ChatOutcome> {
     if (!this.client || !this.settings.chat) return applyChatGuardrails(text, null, "llm_disabled");
     const now = Date.now();
-    this.turns = this.turns.filter((t) => now - t.at < HISTORY_TTL_MS).slice(-HISTORY_TURNS);
+    // Map 里存的是同一个数组: 过滤后原位写回, 并发会话各改各的
+    const list = this.history(session);
+    const kept = list.filter((t) => now - t.at < HISTORY_TTL_MS).slice(-HISTORY_TURNS);
+    list.length = 0;
+    list.push(...kept);
     try {
-      const raw = await this.client.complete({ kind: "chat", messages: buildChatMessages(text, this.turns.map((t) => t.turn), ctx), maxTokens: 220, temperature: 0.5 });
+      const raw = await this.client.complete({ kind: "chat", messages: buildChatMessages(text, kept.map((t) => t.turn), ctx), maxTokens: 220, temperature: 0.5 });
       const analysis = parseChatAnalysis(raw);
       const out = applyChatGuardrails(text, analysis, analysis ? undefined : "llm_invalid_output");
-      this.turns.push({ turn: { role: "user", text: text.slice(0, 120) }, at: now }, { turn: { role: "assistant", text: out.reply }, at: now });
+      list.push({ turn: { role: "user", text: text.slice(0, 120) }, at: now }, { turn: { role: "assistant", text: out.reply }, at: now });
       return out;
     } catch (err) {
       return applyChatGuardrails(text, null, `llm_error: ${brief(err)}`);

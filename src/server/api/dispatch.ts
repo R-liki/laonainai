@@ -43,7 +43,7 @@ export async function dispatch(req: Request, segments: string[]): Promise<Respon
         return fail(400, "invalid", "请求体不是合法 JSON");
       }
     }
-    return await route.run({ params, query: url.searchParams, body, role });
+    return await route.run({ params, query: url.searchParams, body, role, session: token ? tokenKey(token) : "anonymous" });
   } catch (err) {
     console.error("[home-care api]", err);
     return fail(500, "server_error", "服务器内部错误");

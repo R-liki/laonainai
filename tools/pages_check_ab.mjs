@@ -155,11 +155,13 @@ async function screenScenes() {
   await ok(BASE, "med/trigger", { elder_id: "A01" });
   const medShown = await waitText("该吃药了", 90_000);
   await shot("shot_ab_screen_med.png");
+  // 先按【还没吃】: 走 POST /api/elder/reply(固定枚举, 家属令牌也可用), 提醒继续等待; 再按【我吃了】
+  const laterOk = medShown ? await (async () => { await click("还没吃"); await sleep(800); return (await evaluate(() => document.body.innerText)).includes("该吃药了") && (await evaluate(() => document.body.innerText)).includes("慢慢来"); })() : false;
   if (medShown) await click("我吃了");
   const medDone = await waitGone("该吃药了", 5000);
   const openMed = (await ok(BASE, "state")).activeTask?.kind === "med_remind" || (await ok(BASE, "tasks")).items.some((t) => t.kind === "med_remind" && !["done", "failed", "cancelled"].includes(t.state));
   const medLog = (await ok(BASE, "med/logs")).items.some((l) => l.state === "confirmed");
-  record("S5", "服药提醒 → 按【我吃了】: 记确认, 提醒结束", medShown && medDone && !openMed && medLog, `提醒 ${medShown ? "出现" : "未出现"}, 已结束 ${medDone}, 服药记录确认 ${medLog ? "有" : "无"}`);
+  record("S5", "服药提醒 → 按【还没吃】提醒继续 → 按【我吃了】: 记确认, 提醒结束", medShown && laterOk && medDone && !openMed && medLog, `提醒 ${medShown ? "出现" : "未出现"}, 还没吃后仍在提醒 ${laterOk}, 已结束 ${medDone}, 服药记录确认 ${medLog ? "有" : "无"}`);
 }
 
 async function consoleScenes(label, base) {

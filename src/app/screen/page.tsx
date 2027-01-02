@@ -95,8 +95,9 @@ export default function ScreenPage() {
   const confirmFetch = (answer: "yes" | "no") => void act("fetch/confirm", { answer }, answer === "yes" ? "已确认抓取" : "已取消抓取");
   const itemTaken = () => void act("fetch/taken", {}, "已记录物品取走"); // 接口不收参数, 但 POST 必须是 JSON, 所以发空对象
   const ackMed = (taskId: string, response: "taken" | "refused") => void act("med/ack", { task_id: taskId, source: "screen", response }, response === "taken" ? "已确认服药" : "已记录拒服");
-  const medLater = () => void act("voice", { text: "我还没吃" }, "好的，您慢慢来"); // 文本注入, 等同说"我还没吃"
-  const repeat = () => void act("voice", { text: "再说一遍" }, "好的");
+  // 固定回答走专用接口(与说这句话同等效力, 含回声防线与事件记录); 不用 POST /api/voice —— 那是护理及以上的文本注入, 家属令牌会 403
+  const medLater = () => void act("elder/reply", { reply: "med_not_yet" }, "好的，您慢慢来");
+  const repeat = () => void act("elder/reply", { reply: "repeat" }, "好的");
   const setEstop = (engaged: boolean) => void act("robot/estop", { engaged }, engaged ? "已急停" : "已解除急停");
 
   // ---- 情境判定(全部来自 state, 页面不自己记状态) ----

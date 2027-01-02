@@ -183,4 +183,17 @@ describe.skipIf(!BASE)("HTTP API", () => {
     expect(await post("robot/action-result", { action_id: a1.actionId, success: true })).toMatchObject({ ok: false, code: "stale" });
     await post("reset", {});
   });
+  it("老人大屏固定回答 elder/reply: 「再说一遍」/「我还没吃」与说这句话同等效力(事件记录 + 播报), 只认枚举", async () => {
+    await reset();
+    await post("task", { action: "start_fetch", item: "remote" });
+    await post("sim/step", { seconds: 1 }); // 手动时钟: 走一步机器人才会播报
+    const saidBefore = (await get("events?latest=10")).items.filter((e: { type: string; payload: { text?: string } }) => e.type === "say").at(-1)!.payload.text;
+    expect(saidBefore).toContain("遥控器");
+    expect((await post("elder/reply", { reply: "repeat" })).ok).toBe(true);
+    const mine = (await get("events?latest=3")).items;
+    expect(mine.find((e: { type: string }) => e.type === "voice_in")!.payload).toMatchObject({ intent: "repeat" });
+    expect(mine.find((e: { type: string }) => e.type === "say")!.payload).toMatchObject({ text: saidBefore, repeat: true }); // 复述了上一句
+    expect((await post("elder/reply", { reply: "med_not_yet" })).ok).toBe(false); // 没有待确认的服药提醒: 与语音同样答复
+    expect(await call("POST", "elder/reply", { reply: "帮我拿遥控器" })).toMatchObject({ status: 400, body: { ok: false, code: "invalid" } });
+  });
 });

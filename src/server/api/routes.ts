@@ -24,7 +24,14 @@ import * as Q from "./queries";
 import { atLeast, capabilitiesOf, forbiddenMessage, LEVEL, tokensConfigured, type Access, type Role } from "./roles";
 
 // role: 该接口的最低角色(省略 = family, 强制模式下匿名 401; "public" = 不看令牌)。dispatch 统一校验。
-export interface Ctx { params: string[]; query: URLSearchParams; body: unknown; role: Role }
+export interface Ctx {
+  params: string[];
+  query: URLSearchParams;
+  body: unknown;
+  role: Role;
+  /** 调用方标识: 令牌指纹(SHA-256 前 16 位, 没带令牌 = anonymous)。LLM 陪伴对话的上下文按 角色|调用方 隔离, 不同令牌的原话不会进对方的对话历史。 */
+  session: string;
+}
 export interface Route { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; path: string; help: string; role?: Access; run: (c: Ctx) => Promise<Response> }
 
 const STATUS: Record<string, number> = { echo: 409, invalid: 400, privacy: 400, not_found: 404, conflict: 409, stale: 409, ambiguous: 409, unsupported: 422, unknown_intent: 422, llm_disabled: 409 };
@@ -42,6 +49,9 @@ const cursor = (raw: string | null): number => {
   const n = Math.trunc(Number(raw));
   return Number.isFinite(n) ? n : 0;
 };
+
+/** 陪伴对话的会话键: 角色 + 调用方(令牌指纹)。进程里不再只有一份共享历史: 家属端注入的原话不会出现在管理员(机器人)的下一次请求里。 */
+const chatSession = (c: Ctx) => `${c.role}|${c.session}`;
 
 /** M3: 给 LLM 的对话上下文 —— 只有状态标志, 不含称呼 / 联系方式(docs/privacy.md)。 */
 const chatContextOf = (s: EngineState): ChatContext => ({
@@ -99,7 +109,8 @@ export const routes: Route[] = [
   { method: "PATCH", path: "config", role: "admin", help: "修改演示参数(部分字段)", run: body(rulesPatch, (v) => command((e) => C.setRules(e, v))) },
   { method: "POST", path: "config/reset", role: "admin", help: "恢复默认参数", run: () => command((e) => C.resetRules(e)) },
 
-  { method: "POST", path: "voice", help: "{text} 模拟 ASR 文本注入(LLM 开启时先做 LLM 意图, 失败回退规则; 规则认不出且开启陪伴对话时转聊天)", run: body(z.strictObject({ text: z.string().trim().min(1).max(100) }), async (v) => {
+  { method: "POST", path: "elder/reply", help: "{reply: repeat|med_not_yet} 老人大屏按钮的固定回答(与说「再说一遍」/「我还没吃」同等效力, 走同一套引擎与回声防线); 老人 / 家属可用", run: body(z.strictObject({ reply: z.enum(["repeat", "med_not_yet"]) }), async (v) => send((await withEngine((e) => C.handleVoice(e, v.reply === "repeat" ? "再说一遍" : "我还没吃"))).result)) },
+  { method: "POST", path: "voice", role: "caregiver", help: "{text} 模拟 ASR 文本注入(LLM 开启时先做 LLM 意图, 失败回退规则; 规则认不出且开启陪伴对话时转聊天)。护理及以上: 文本注入等同老人开口, 能触发呼叫 / 取消等关键动作, 家属令牌不可用", run: body(z.strictObject({ text: z.string().trim().min(1).max(100) }), async (v, c) => {
     const llm = getLlm();
     // LLM 关闭(默认): 与以前完全一样, 规则意图
     if (!llm.enabled) return send((await withEngine((e) => C.handleVoice(e, v.text))).result);
@@ -112,17 +123,17 @@ export const routes: Route[] = [
       // 规则与 LLM 都认不出: 先过回声检查, 再交给陪伴对话(护栏在 core/llm/chat.ts)
       const chk = await withEngine((e) => C.voiceEchoResult(e, v.text));
       if (chk.result) return send(chk.result);
-      const out = await llm.chat(v.text, chatContextOf(chk.state));
+      const out = await llm.chat(v.text, chatContextOf(chk.state), chatSession(c));
       return send((await withEngine((e) => C.applyChat(e, v.text, out))).result);
     }
     return send((await withEngine((e) => { if (plan.intent === "yes") applyGraspPlan(e); return C.handleVoicePlan(e, v.text, plan); })).result);
   }) },
-  { method: "POST", path: "chat", help: "{text} 陪伴对话(带护栏: 不诊断 / 不给剂量; 症状 → unwell, 要人帮忙 → 呼叫帮助)", run: body(z.strictObject({ text: z.string().trim().min(1).max(120) }), async (v) => {
+  { method: "POST", path: "chat", role: "caregiver", help: "{text} 陪伴对话(带护栏: 不诊断 / 不给剂量; 症状 → unwell, 要人帮忙 → 呼叫帮助); 护理及以上", run: body(z.strictObject({ text: z.string().trim().min(1).max(120) }), async (v, c) => {
     const llm = getLlm();
     if (!llm.enabled || !llm.settings.chat) return fail(409, "llm_disabled", "LLM 陪伴对话未开启: 在 .env 配置 HOME_CARE_LLM_BASE_URL / HOME_CARE_LLM_API_KEY / HOME_CARE_LLM_MODEL, 或 POST /api/llm {\"mode\":\"mock\"}");
     const chk = await withEngine((e) => C.voiceEchoResult(e, v.text));
     if (chk.result) return send(chk.result);
-    const out = await llm.chat(v.text, chatContextOf(chk.state));
+    const out = await llm.chat(v.text, chatContextOf(chk.state), chatSession(c));
     return send((await withEngine((e) => C.applyChat(e, v.text, out))).result);
   }) },
   { method: "GET", path: "llm", help: "LLM 状态: 是否启用 / 模式 / 模型(不含密钥)", run: async () => Response.json(getLlm().status()) },
@@ -240,8 +251,8 @@ export const routes: Route[] = [
     e.advance(e.now + v.seconds * 1000);
     return { ok: true, message: "已推进", now: new Date(e.now).toISOString() };
   })) },
-  { method: "POST", path: "bracelet/ingest", help: "外部手环数据(BLE 适配器预留)", run: body(z.strictObject({ device_id: elderId, hr: z.number().min(0).max(300).nullable(), spo2: z.number().min(0).max(100).nullable(), battery: z.number().min(0).max(100), link_state: z.enum(["online", "offline"]).default("online"), wearing: z.boolean().default(true) }), (v) => command((e) => C.ingestSample(e, { deviceId: v.device_id, hr: v.hr, spo2: v.spo2, battery: v.battery, link: v.link_state, wearing: v.wearing }))) },
-  { method: "POST", path: "person", help: "匿名人体检测结构化结果(拒收图像/身份字段)", run: async (c) => {
+  { method: "POST", path: "bracelet/ingest", role: "admin", help: "外部手环数据(BLE 适配器预留); 仅设备 / 机器人桥(管理员令牌), 伪造读数能触发健康告警", run: body(z.strictObject({ device_id: elderId, hr: z.number().min(0).max(300).nullable(), spo2: z.number().min(0).max(100).nullable(), battery: z.number().min(0).max(100), link_state: z.enum(["online", "offline"]).default("online"), wearing: z.boolean().default(true) }), (v) => command((e) => C.ingestSample(e, { deviceId: v.device_id, hr: v.hr, spo2: v.spo2, battery: v.battery, link: v.link_state, wearing: v.wearing }))) },
+  { method: "POST", path: "person", role: "admin", help: "匿名人体检测结构化结果(拒收图像/身份字段); 仅设备 / 机器人桥", run: async (c) => {
     const schema = z.strictObject({ detected: z.boolean(), bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable().default(null), distance_m: z.number().min(0).max(20).nullable().default(null), bearing_deg: z.number().min(-180).max(180).nullable().default(null), pose: z.enum(["sit", "stand", "unknown"]).default("unknown"), gesture: z.enum(["none", "wave"]).default("none"), temp_track_id: z.number().int().nullable().default(null) });
     const parsed = schema.safeParse(c.body);
     if (!parsed.success) return fail(400, parsed.error.issues.some((i) => i.code === "unrecognized_keys") ? "privacy" : "invalid", "只接收匿名结构化字段: detected, bbox, distance_m, bearing_deg, pose, gesture, temp_track_id");
@@ -272,7 +283,7 @@ export const routes: Route[] = [
       joints, grip: planned?.ok && t?.data.graspStrategy ? { grip: t.data.graspStrategy.grip, speed: t.data.graspStrategy.speed, source: "llm" } : null,
       width: it ? Math.min(it.size[0], it.size[1]) : null, actionId: a.id, kind: a.kind, waypointId: a.waypointId ?? null, goal: a.kind === "navigate" && w ? { x: w.pose[0], y: w.pose[1], yawDeg: w.pose[2] } : null, itemId: a.itemId ?? null, timeoutS: a.timeoutS } });
   } },
-  { method: "POST", path: "robot/action-result", help: "ROS 桥上报动作结果(过期 id 会被拒绝)", run: body(z.strictObject({ action_id: z.string().max(40), success: z.boolean(), arrival_error_m: z.number().min(0).max(20).optional(), arrival_error_deg: z.number().min(0).max(180).optional(), pose: z.tuple([z.number(), z.number(), z.number()]).optional(), item_pose: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(), message: z.string().max(200).optional() }), async (v) => {
+  { method: "POST", path: "robot/action-result", role: "admin", help: "ROS 桥上报动作结果(过期 id 会被拒绝); 仅设备 / 机器人桥(管理员令牌), 伪造结果会让引擎按假位姿继续", run: body(z.strictObject({ action_id: z.string().max(40), success: z.boolean(), arrival_error_m: z.number().min(0).max(20).optional(), arrival_error_deg: z.number().min(0).max(180).optional(), pose: z.tuple([z.number(), z.number(), z.number()]).optional(), item_pose: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(), message: z.string().max(200).optional() }), async (v) => {
     const { result, state } = await withEngine((e) => C.actionResult(e, v.action_id, { success: v.success, arrivalErrorM: v.arrival_error_m, arrivalErrorDeg: v.arrival_error_deg, pose: v.pose, itemPose: v.item_pose, message: v.message }));
     // M3: 识别成功且任务进入"等老人确认" → 后台规划抓取策略。不等待(bridge 的请求超时只有 2 s), 等老人确认时再取用
     const t = state.activeTaskId ? state.tasks[state.activeTaskId] : null;

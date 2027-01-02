@@ -206,13 +206,13 @@ const roleOfRoute = (method: string, path: string) => {
 
 describe("接口最低角色表", () => {
   const PUBLIC: MethodPath[] = [["GET", "privacy"], ["GET", "whoami"]];
-  const CAREGIVER: MethodPath[] = [["GET", "vitals"], ["GET", "events"], ["GET", "export/notifications.jsonl"], ["GET", "export/patrol.jsonl"], ["PUT", "med/schedules"]];
-  const ADMIN: MethodPath[] = [["POST", "sim/band"], ["POST", "sim/fault"], ["POST", "sim/step"], ["POST", "reset"], ["PATCH", "config"], ["POST", "config/reset"], ["POST", "robot/mode"], ["POST", "llm"], ["POST", "llm/mock"], ["GET", "identity"], ["PUT", "identity/:id"], ["DELETE", "identity/:id"], ["POST", "identity/migrate"]];
+  const CAREGIVER: MethodPath[] = [["GET", "vitals"], ["GET", "events"], ["GET", "export/notifications.jsonl"], ["GET", "export/patrol.jsonl"], ["PUT", "med/schedules"], ["POST", "voice"], ["POST", "chat"]];
+  const ADMIN: MethodPath[] = [["POST", "sim/band"], ["POST", "sim/fault"], ["POST", "sim/step"], ["POST", "reset"], ["PATCH", "config"], ["POST", "config/reset"], ["POST", "robot/mode"], ["POST", "llm"], ["POST", "llm/mock"], ["GET", "identity"], ["PUT", "identity/:id"], ["DELETE", "identity/:id"], ["POST", "identity/migrate"], ["POST", "bracelet/ingest"], ["POST", "person"], ["POST", "robot/action-result"]];
   const FAMILY: MethodPath[] = [
     ["GET", "state"], ["GET", "notifications"], ["GET", "alerts"], ["GET", "alerts/:id"], ["GET", "tasks"], ["GET", "tasks/:id"], ["GET", "patrol/logs"], ["GET", "patrol/reports"], ["GET", "patrol/reports/:id"],
-    ["GET", "summary"], ["GET", "metrics"], ["GET", "llm"], ["GET", "events/stream"], ["POST", "voice"], ["POST", "chat"], ["POST", "task"], ["POST", "fetch/confirm"], ["POST", "fetch/taken"],
+    ["GET", "summary"], ["GET", "metrics"], ["GET", "llm"], ["GET", "events/stream"], ["POST", "elder/reply"], ["POST", "task"], ["POST", "fetch/confirm"], ["POST", "fetch/taken"],
     ["POST", "health/ack"], ["POST", "health/respond"], ["GET", "emergency"], ["POST", "emergency/:id/ack"], ["POST", "notifications/:id/read"], ["GET", "config"], ["GET", "layout"],
-    ["GET", "med/logs"], ["POST", "med/trigger"], ["POST", "med/ack"], ["GET", "robot/action"], ["POST", "robot/action-result"], ["POST", "robot/estop"], ["POST", "bracelet/ingest"], ["POST", "person"],
+    ["GET", "med/logs"], ["POST", "med/trigger"], ["POST", "med/ack"], ["GET", "robot/action"], ["POST", "robot/estop"],
   ];
   const listed = (group: MethodPath[]) => group.map(([m, p]) => `${m} /api/${p}`).sort();
   const atLevel = (level: number) => routes.filter((r) => minLevel(r) === level).map((r) => `${r.method} /api/${r.path}`).sort();
@@ -228,12 +228,12 @@ describe("接口最低角色表", () => {
     expect(atLevel(0)).toEqual(listed(PUBLIC));
   });
 
-  it("≥ 护理: 原始读数 / 事件流 / 两个导出 / 服药计划", () => {
+  it("≥ 护理: 原始读数 / 事件流 / 两个导出 / 服药计划 / 文本注入(voice, chat)", () => {
     for (const [m, p] of CAREGIVER) expect(roleOfRoute(m, p), p).toBe("caregiver");
     expect(atLevel(LEVEL.caregiver)).toEqual(listed(CAREGIVER));
   });
 
-  it("= 管理员: 仿真 / reset / 参数 / 执行器切换 / LLM 切换 / 身份映射(含家属联系方式)", () => {
+  it("= 管理员: 仿真 / reset / 参数 / 执行器切换 / LLM 切换 / 身份映射(含家属联系方式) / 设备上报(手环读数, 人体检测, 动作结果)", () => {
     for (const [m, p] of ADMIN) expect(roleOfRoute(m, p), `${m} ${p}`).toBe("admin");
     expect(atLevel(LEVEL.admin)).toEqual(listed(ADMIN));
     // 提到联系方式的只有 admin 的 identity 接口
