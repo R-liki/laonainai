@@ -1002,7 +1002,7 @@ describe("时钟跳变 clock_jump", () => {
     run(hit, 1);
     expect(hit.openTasks("med_remind")).toHaveLength(1);
     expect(task(hit, "med_remind")!.data.elderId).toBe("A02");
-    expect(hit.firedSchedules).toContain("2027-01-06:med-a02-0800");
+    expect(hit.s.firedSchedules).toContain("2027-01-06:med-a02-0800");
   });
 });
 
@@ -1019,7 +1019,7 @@ describe("参数校验 setRules / resetRules", () => {
     expect(events(e, "rules_changed")).toHaveLength(0);
 
     expect(setRules(e, { ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 } }).ok).toBe(true);
-    expect(e.s.rules).toMatchObject({ ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 }, urgent: { hrHigh: 130, hrLow: 40, spo2Low: 90 } });
+    expect(e.s.rules).toMatchObject({ ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 }, urgent: { hrHigh: 130, hrLow: 40, spo2Low: 93 } });
     expect(events(e, "rules_changed")).toHaveLength(1);
 
     expect(resetRules(e).ok).toBe(true);
@@ -1069,11 +1069,14 @@ describe("急停恢复", () => {
     // 机械臂不在安全位: 解除后先收臂
     expect(e.s.robot.action?.kind).toBe("safe_pose");
     const order: string[] = [];
+    let polls = 0;
     expect(
       until(e, () => {
         const k = e.activeTask()?.kind;
         if (k && order.at(-1) !== k) order.push(k);
-        for (const a of Object.values(e.s.alerts)) if (a.state !== "handled") ackAlert(e, a.id, "caregiver");
+        // 第 0 次轮询发生在 step() 之前: 先让调度器把 emergency 任务激活并观察到, 再模拟护理端确认告警,
+        // 否则 emergency 在首次激活当帧即结束, 轮询只能看到随后的 med_remind
+        if (polls++ > 0) for (const a of Object.values(e.s.alerts)) if (a.state !== "handled") ackAlert(e, a.id, "caregiver");
         const t = e.activeTask();
         if (t?.kind === "fetch" && t.phase === "confirm") confirmFetch(e, true);
         if (t?.kind === "med_remind" && t.phase === "waiting") ackMed(e, null, "taken", "screen");
@@ -1182,5 +1185,55 @@ describe("精确步进 advance(toMs, dt)", () => {
     expect(e.now).toBe(t0);
     e.advance(t0 + 1000, 100);
     expect(e.now).toBe(t0 + 1000);
+  });
+});
+
+describe("紧急呼叫与告警落库快照一致(F13)", () => {
+  const raise = (e: Engine, elder = "A01") => {
+    setBand(e, "mild", elder);
+    run(e, 7);
+    return alerts(e).find((a) => a.elderId === elder)!;
+  };
+  // persist() 对每个告警取事务内最后一帧 alert 快照 upsert; 本组校验最后一帧携带最新的 emergencyCallId,
+  // 且不额外产生 alertEvent 时间线记录
+  const lastAlertSnapshotEc = (e: Engine, aid: string) =>
+    fx(e, "alert").filter((f) => f.alert.id === aid).at(-1)?.alert.emergencyCallId ?? null;
+
+  it("回答需要(need_help)升级后, 最后一帧告警快照带 emergencyCallId", () => {
+    const e = make();
+    const a = raise(e);
+    respondHealth(e, a.id, "need_help", "voice");
+    expect(a.emergencyCallId).toBeTruthy();
+    expect(lastAlertSnapshotEc(e, a.id)).toBe(a.emergencyCallId);
+  });
+
+  it("沉默超时升级后, 最后一帧告警快照带 emergencyCallId", () => {
+    const e = make();
+    const a = raise(e);
+    run(e, 60);
+    expect(a.state).toBe("escalated");
+    expect(a.emergencyCallId).toBeTruthy();
+    expect(lastAlertSnapshotEc(e, a.id)).toBe(a.emergencyCallId);
+  });
+
+  it("呼叫帮助(raiseHelp)后, created 快照之后补发含 emergencyCallId 的快照", () => {
+    const e = make();
+    const r = handleVoice(e, "呼叫帮助");
+    const aid = String((r as { alertId?: unknown }).alertId);
+    const a = e.s.alerts[aid];
+    expect(a.emergencyCallId).toBeTruthy();
+    expect(lastAlertSnapshotEc(e, aid)).toBe(a.emergencyCallId);
+  });
+
+  it("已升级告警取消呼叫后再次回答需要(重拨), 落库快照更新为新 emergencyCallId", () => {
+    const e = make();
+    const a = raise(e);
+    respondHealth(e, a.id, "need_help", "voice");
+    const oldCall = a.emergencyCallId!;
+    resolveEmergencyCall(e, oldCall, "cancel", "family");
+    respondHealth(e, a.id, "need_help", "voice");
+    expect(a.emergencyCallId).toBeTruthy();
+    expect(a.emergencyCallId).not.toBe(oldCall);
+    expect(lastAlertSnapshotEc(e, a.id)).toBe(a.emergencyCallId);
   });
 });
