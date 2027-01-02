@@ -159,6 +159,30 @@
 
 没改、记录在案的: 直连共用 `local` 桶时, 别人每分钟发 20 个不同错令牌仍可打扰"刚要新登录的人"(已登录的页面与机器人桥不受影响); `HOME_CARE_TRUST_PROXY=1` 取第一个地址, 代理若用"追加"写法仍由客户端决定; 限速基于 `Date.now()`, 系统时钟回拨会拉长封禁; launch 文件的修复按 Humble 源码推得, 未在真机 `ros2 launch` 验证。
 
+## 第 10 轮 · 本机 VM 全量实测(9fe60a4)的 F1–F11 逐条修复
+
+用户在 VMware Ubuntu 22.04(ROS 2 Humble / Gazebo Classic 11)上对云端打包的 9fe60a4 做了两轮全量实测: 核心链路全通, 但列出 F1–F12。下面是本轮的复现与修法, 回归用例进了 `tests/`、`tools/emergency_scenarios.py`(第 8 组 5 条)与 ROS 包单测。
+
+| 级别 | 问题(VM 实测) | 修法 |
+|---|---|---|
+| P0 | F10 `FULL=true` 一键全栈 22 s 后崩溃: `'PythonExpression' object has no attribute 'evaluate'` —— `GroupAction(condition=PythonExpression(...))` 把 Substitution 当 Condition 用; 桩模块自己造了同名类把错盖住 | 条件改 `IfCondition(PythonExpression(...))`; 桩模块导出面按 Humble `__all__` 造, 新增"condition 必须是 Condition 实例"的类型契约断言 |
+| P0 | F11 `band.launch.py` 默认 `fake` 起不来: `Couldn't parse parameter override rule: '-p address:='`(空值的 `-p name:=`) | 改 `OpaqueFunction` 取值后再组装参数, 空值不传; 新增 `test_band_launch.py` |
+| P0 | F10 补充: `start_all.sh` 在 `FULL=true` 下 bridge 节点一出现就报"完成", 而 22 s 后 launch 才崩溃 —— 误报成功 | FULL 模式等过 `NODE_DELAY_S + 5 s` 后再复查 gzserver / launch 进程 / 手环与语音节点, 失败打印日志尾并 exit 1 |
+| P0 | F2 已升级告警经历"掉线 → 恢复仍异常"后 `reprompt` 回到询问, 没人回答再倒计时 → 建第二条呼叫、再拨一次 120 | 已升级的告警恢复后只补一条提示, 绝不重新询问; `triggerEmergencyCall` 对同一告警只保留一条进行中的呼叫 |
+| P0/P1 | F5 告警与呼叫状态不一致: escalate 后再答"需要"不写通知 / 时间线; 护理端"标记已处理"后呼叫仍是 triggered | 再答"需要"记 `elder_reiterated_need` + 通知(有进行中呼叫不重复拨号, 呼叫已结束才新建并另行通知); `ackAlert` 的"已处理"把关联呼叫一并 handled |
+| P1 | F3 同一老人已有未完成的服药提醒时, 到点的计划被静默丢弃(`firedSchedules` 已记下) | 排队 `deferredSchedules` + 通知护理端, 前一个结束后补发(跨过 5 分钟窗口也发), 最多等 60 分钟, 超时 / 停用则放弃并通知 |
+| P1 | F4 语音"我吃了"在服药任务导航阶段就确认成功 | 老人侧(语音 / 屏幕 / 页面)只在提醒已送到(phase = waiting)时才算确认, 途中答"我还在路上, 到了您身边再说一声"; 护理端手动记录不受限 |
+| P1 | F8 家属令牌可调 `/api/bracelet/ingest`、`/api/voice`(能伪造读数 / 冒充老人开口触发呼叫) | 手环读数与人体检测改为管理员(设备 / 机器人桥); 文本注入与陪伴对话改为护理及以上; 老人大屏的"再说一遍 / 还没吃"改走新的 `POST /api/elder/reply`(固定枚举, 家属可用) |
+| P1 | F6 LLM 陪伴对话的 `turns` 进程级共享: 家属注入的原话出现在管理员的下一次请求里 | 对话历史按"角色 + 令牌指纹"分会话各存一份(上限 50 个会话); 进程内 HTTP 用例复现并验证 |
+| P2 | F7 ROS bridge 回调内同步 HTTP(2 s 超时): 后端一慢, 1 Hz 的手环消息排成队, 看门狗也被拖慢 | `worker.py`: 订阅消息的 POST 进 FIFO 由 Poster 线程发送, `robot/action` 由 ActionFeed 线程轮询, `events` 由 EventFeed 线程拉取; `BridgeLoop` 在 feed + poster 模式下 tick 不做任何 HTTP(单测 10 项) |
+| P2 | F9 `stop_all.sh` 的 `pgrep -f` 兜底误杀命令行含关键字的无关进程与父 shell | 改为解析 `/proc/<pid>/cmdline` 精确匹配本仓库的可执行路径, 并跳过自己 / 父进程链 |
+| P2 | F12 纯 SSH 无 `DISPLAY` 启动 headless Gazebo 时相机无帧 | 无 `DISPLAY` 且 `GUI=false` 时自动用 `xvfb-run -a`(装了的话)并提示; 没有 xvfb 则醒目警告, `REQUIRE_CAMERA=1` 时直接失败 |
+| — | F1 GitHub 仓库仍是 public, 与 README"保持私有"相反 | 沙箱无权限改可见性, **未改**: 需用户在仓库 Settings → Danger Zone 改为 Private |
+
+两名交叉审查员(R5 引擎 / 接口 / 桥接, R6 启动链 / 建模)互不见对方报告独立复审, 又抓出并修掉 13 处: 桥接循环回执与投递结果不关联 / 队列满时 in_flight 卡死(执行结果永远发不回); 升级后语音"需要"走不到新逻辑(会另起一条呼叫帮助)、"我没事"不记录、家属点"我已处理"后呼叫帮助告警永久停在 handled 老人再也呼不出帮助; 同一剂药提醒两次、排队通知被 60 s 去重吞掉; `robot/action-result` 仍是家属级(可伪造位姿) → 管理员; `stop_all.sh` 对 python console_script 形态的节点漏杀、launch 启动即崩时白等 90 s、`VOICE=False` 就绪判断与 Humble 不一致、桩模块与 Humble 签名不符。
+
+没改、记录在案的: 限速共用 `local` 桶的取舍(见第 9 轮); `health/ack`、`med/ack` 的 `source` 由客户端自报(家属可传 caregiver 绕过 F4 的阶段限制, 只影响"记录已吃"); `BAND_SOURCE=bleak` 没给地址时要到就绪超时才报错; 精细建模的 OBJ 在 Gazebo 里的实际渲染 / 实时率未测; launch / 脚本类修复只做了静态与桩模块验证, **未在 ROS 2 里运行过**, 需用户在 VM 上按 README 复测 `FULL=true bash scripts/start_all.sh` 与 `ros2 launch home_care_band band.launch.py`。
+
 ## 构建期发现
 
 - 平台构建不会自动推表 → 服务启动时按 `drizzle/` 迁移自动建表。

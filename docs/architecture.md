@@ -15,6 +15,7 @@
 
 - **时间**:引擎按 0.5 s 步进。实时模式由 `instrumentation.ts` 驱动;手动模式由 `/api/sim/step` 驱动(测试用)。
 - **优先级**:emergency 0 > med_remind 1 > fetch 2 > return_home 3 > patrol 4。抢占顺序:取消导航 → 停车 → 收臂 → 处理;按断点恢复。
+- **服药提醒的两条守卫**:到点时同一老人已有未完成的服药提醒 → 该计划排队(`deferredSchedules`)并通知护理端,前一个结束后补发(最多等 60 分钟,超时 / 计划被停用则放弃并通知,绝不静默丢弃);老人侧(语音 / 屏幕 / 页面)说"我吃了"只有在提醒已送到老人身边(phase = waiting)时才算确认,途中说的会得到"我还在路上, 到了您身边再说一声"的答复(机器人并不携带药盒, 提醒是到老人身边口头提醒),护理端手动记录不受限。
 - **告警**:每位老人独立监测,按 `alert_id` 管理;`pending_confirm → confirmed / declined / escalated → handled / recovered / closed`(见下"紧急联系先问老人")。
 - **取物**:nav_p1 → arrive_check(门限 + IK 可抓性)→ detect → confirm → grasp → place_tray → stow → nav_p2 → handover。
 - **布局唯一真源**:`tools/home_layout.py` → 后端 JSON / world / 地图 / Nav2 足迹 / 机器人 URDF。
@@ -38,7 +39,7 @@
 ## ROS 节点
 | 节点 | 作用 |
 |---|---|
-| `bridge` | 轮询后端动作, 执行 Nav2 目标 / 机械臂服务, 转发话题; 后端失联 2 s 即停车 |
+| `bridge` | 轮询后端动作, 执行 Nav2 目标 / 机械臂服务, 转发话题; 后端失联 2 s 即停车。HTTP 全部在后台线程里(`worker.py`: 订阅消息的 POST 进 FIFO 由 Poster 线程发送, `robot/action` 由 ActionFeed 线程轮询, `events` 由 EventFeed 线程拉取), rclpy 执行器线程只做订阅 / 定时器 / 发布, 不再被 2 s 的 HTTP 超时阻塞; 单测 10 项 |
 | `arm_server` | 执行后端解出的关节角; 力控夹爪; 用**实际开度**判断是否夹住、是否滑落 |
 | `item_detector` | ArUco → 物体位姿(已知高度平面求交, 不用 PnP 深度); 图像只在内存, 不落盘 |
 | `elder_pose_sim` | 可动老人(Gazebo actor)的真值位姿: 按 `config/elder_path.json`(与 world 同源)做时间插值, 发布 `/home/sim/elder/<id>/pose` 与 TF `map → elder_<id>`; 供人体检测对照、手环运动状态、老人身边减速(P1) |
@@ -62,7 +63,10 @@ pending_confirm (helpPhase=ask, ackTimeoutS 15 s, 过半再问一次)
    └─ 沉默 ──► pending_confirm (helpPhase=countdown, helpCountdownS 10 s, 屏幕/页面显示剩余秒数)
                  ├─ 说"不需要" ─────────► declined
                  └─ 仍沉默 ─────────────► escalated  呼叫 trigger=silent(家属 + 120, call120OnSilence 可关)
-escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理) ─ "标记已处理"/护理端 ack ──► handled
+escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理) ─ "标记已处理"/护理端 ack ──► handled(关联呼叫若仍在拨号, 一并 handled)
+
+不变量: 同一条告警同时只有一条进行中的呼叫 —— 已升级的告警掉线再恢复只补一条提示、绝不重新询问(否则没人回答会再拨一次 120);
+再答"需要"时呼叫进行中就不新建(只记时间线 elder_reiterated_need + 通知); 告警上的 emergencyCallId 始终指向最新一条呼叫。
 ```
 
 - **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦 / 不用了谢谢)再判"需要"(需要 / 通知家里人 / 我不行了 / 撑不住了);两位老人同时询问时语音回答判为 `ambiguous`, 只能按编号在屏幕 / 页面回答。
@@ -75,7 +79,7 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 | 路由 | 给谁 | 内容 |
 |---|---|---|
 | `/family` | 家属 / 护理 | `src/app/family/page.tsx`:`GET /api/state` 每 1 s 轮询兜底 + `GET /api/events/stream`(服务端每 0.8 s 读事件表)事件到达立即刷新,告警 → 横幅本机实测 ≤ 0.5 s。红色横幅 = 有 `triggered` 呼叫(拨打 120 / 停止呼叫 / 我已处理);琥珀色横幅 = 机器人正在询问(带拨号倒计时);老人卡片带"标记已处理";底部可折叠演示控制台(手环模式 / 老人回答)。局域网访问时口令填在页面右上角,存浏览器 localStorage |
-| `/screen` | 老人(机器人头部屏幕镜像) | 深色高对比大字;按情境出现的大按钮:健康询问(需要 / 不需要 / 我没事)、取物确认(是 / 不是)、托盘取走、服药(我吃了 / 我不吃 / 还没吃)、再说一遍、急停。按钮打到与语音同等效力的接口;页面不判断何时问 / 何时升级 |
+| `/screen` | 老人(机器人头部屏幕镜像) | 深色高对比大字;按情境出现的大按钮:健康询问(需要 / 不需要 / 我没事)、取物确认(是 / 不是)、托盘取走、服药(我吃了 / 我不吃 / 还没吃)、再说一遍、急停。按钮打到与语音同等效力的接口("再说一遍" / "还没吃"走 `POST /api/elder/reply` 固定枚举, 家属令牌可用; 其它按钮各走自己的接口);页面不判断何时问 / 何时升级 |
 | `/login` | 家属 / 护理 | 输入访问令牌,经 `GET /api/whoami` 验证后存 localStorage;演示模式只提示;登录后回 `next` 指定的站内页 |
 | `/console` | 家属 / 护理 / 管理 | 分标签:告警与处理记录、紧急呼叫记录、通知、服药记录、任务、巡检报告、手环模式与故障注入、LLM 状态、身份映射(管理员)、导出 |
 

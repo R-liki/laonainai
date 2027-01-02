@@ -2,7 +2,7 @@
 2 未佩戴(wearing=false, 心率/血氧 null): 设备问题 not_worn
 3 重新佩戴: 设备问题清除
 4 低电量 6% 原样上报: 后端发出 device_low_battery 通知
-5 心率 140 持续异常: urgent 告警 → 回答不需要 → declined
+5 心率 139 持续异常: urgent 告警 → 回答不需要 → declined
 6 读数恢复: 告警自动关闭(recovered)
 7 停止上报 11 s: 后端自动按离线处理
 8 offline 样本(link_state=offline, 心率/血氧 null)持续上报: 仍是离线, 接口不拒

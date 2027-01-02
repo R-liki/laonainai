@@ -26,7 +26,7 @@
 | 事件流 | 引擎事件：状态变化、机器人播报、语音原话 `voice_in`、对话 `llm_chat`、`identity_changed` / `identity_deleted`（**只带编号**） | 调试与回放 | `public.events` | **24 小时** | 护理及以上（`GET /api/events`） |
 | 语音 | 识别后的指令文本（≤ 100 字） | 意图解析 | 只进 `events` 的 `voice_in`；**音频不落盘** | 24 小时（随事件流） | 护理及以上 |
 | 人体检测 | 是否有人、框、距离、朝向、姿态、手势、临时跟踪号 | 递送前确认、减速 | 引擎内存状态（被下一帧覆盖） | 不单独保存 | 家属及以上（`state.person`） |
-| LLM 对话 | 老人原话、模型回复（≤ 120 字）、4 个状态标志 | 陪伴对话 / 意图 | `events` 的 `llm_chat`；进程内存里最近 4 轮（10 分钟内） | 24 小时（随事件流） | 护理及以上；**LLM 默认关闭** |
+| LLM 对话 | 老人原话、模型回复（≤ 120 字）、4 个状态标志 | 陪伴对话 / 意图 | `events` 的 `llm_chat`；进程内存里最近 4 轮（10 分钟内，**按 角色 + 调用方 各存一份**） | 24 小时（随事件流） | 护理及以上；**LLM 默认关闭** |
 | **身份映射** | 编号 ↔ 称呼、家属联系方式 | 界面显示称呼 | `identity.elder_identity`，**AES-256-GCM 加密** | 直到管理员删除（`reset` 只补缺、不覆盖） | 称呼：家属及以上（`?show_names=1`）；**联系方式：仅管理员**（`GET /api/identity`） |
 | 本地 JSONL | 通知与巡检日志（只含编号） | 文档要求的落地记录 | `logs/notifications.jsonl`、`logs/patrol.jsonl`（不入 git） | **不自动清理**，需手动删除 | 有主机文件权限的人 |
 | 身份映射密钥 | 32 字节随机数 | 加解密 | 环境变量 `HOME_CARE_IDENTITY_KEY`，或 `.secrets/identity.key`（权限 0600，不入 git） | 长期 | 仅服务进程与运维 |
@@ -83,9 +83,9 @@
 | 最低角色 | 接口 |
 |---|---|
 | 公开（不看令牌） | `GET /api/whoami`、`GET /api/privacy`（根路径 `GET /` 与 `GET /api/health` 不经鉴权） |
-| ≥ 家属（未特别标注的接口都在这一级） | `GET state`、`notifications`、`alerts`、`alerts/:id`、`emergency`、`tasks`、`tasks/:id`、`med/logs`、`patrol/logs`、`patrol/reports(/:id)`、`summary`、`metrics`、`config`、`layout`、`llm`（只读状态）、`events/stream`（SSE）、`robot/action`；`POST voice`、`chat`、`task`、`fetch/confirm`、`fetch/taken`、`med/trigger`、`med/ack`、`health/ack`、`health/respond`、`emergency/:id/ack`、`notifications/:id/read`、`robot/estop`、`robot/action-result`、`bracelet/ingest`、`person` |
-| ≥ 护理 | `GET vitals`、`events`、`export/notifications.jsonl`、`export/patrol.jsonl`；`PUT med/schedules` |
-| = 管理员 | `POST sim/band`、`sim/fault`、`sim/step`、`reset`、`config/reset`、`robot/mode`、`llm`、`llm/mock`；`PATCH config`；`GET identity`、`PUT identity/:id`、`DELETE identity/:id` |
+| ≥ 家属（未特别标注的接口都在这一级） | `GET state`、`notifications`、`alerts`、`alerts/:id`、`emergency`、`tasks`、`tasks/:id`、`med/logs`、`patrol/logs`、`patrol/reports(/:id)`、`summary`、`metrics`、`config`、`layout`、`llm`（只读状态）、`events/stream`（SSE）、`robot/action`；`POST elder/reply`（老人大屏的固定回答：再说一遍 / 还没吃，只认枚举）、`task`、`fetch/confirm`、`fetch/taken`、`med/trigger`、`med/ack`、`health/ack`、`health/respond`、`emergency/:id/ack`、`notifications/:id/read`、`robot/estop` |
+| ≥ 护理 | `GET vitals`、`events`、`export/notifications.jsonl`、`export/patrol.jsonl`；`PUT med/schedules`；`POST voice`、`chat`（文本注入等同老人开口，能触发呼叫 / 取消等关键动作，家属令牌不可用；老人大屏走 `elder/reply`） |
+| = 管理员 | `POST sim/band`、`sim/fault`、`sim/step`、`reset`、`config/reset`、`robot/mode`、`llm`、`llm/mock`、`bracelet/ingest`、`person`、`robot/action-result`（设备上报：只有机器人桥 / 手环节点；伪造读数能触发健康告警，伪造动作结果会让引擎按假位姿继续）；`PATCH config`；`GET identity`、`PUT identity/:id`、`DELETE identity/:id` |
 
 旧的 `HOME_CARE_API_TOKEN` 继续有效，等价管理员：ROS bridge 和 `tools/` 下的脚本不用改。只设它、不设三个新令牌时，行为与升级前一致——其它请求一律 401。
 
@@ -111,7 +111,7 @@ curl -s -X DELETE -H 'x-api-key: <管理员令牌>' localhost:3000/api/identity/
 ## 6. LLM 对话
 
 - **默认关闭**：`.env` 里没有同时配置 `HOME_CARE_LLM_BASE_URL` / `HOME_CARE_LLM_API_KEY` / `HOME_CARE_LLM_MODEL` 时，不会发出任何请求，规则意图照常跑通三幕。
-- 开启后，**老人的原话会发到所配置的服务商**（任何 OpenAI 兼容接口）。发给模型的上下文只有：这句话、最近 4 轮对话（仅进程内存，10 分钟后丢弃）、4 个状态标志（未处理告警数、待确认服药数、当前任务类型、是否急停）。**不含称呼、联系方式、读数值**。
+- 开启后，**老人的原话会发到所配置的服务商**（任何 OpenAI 兼容接口）。发给模型的上下文只有：这句话、**同一调用方**（角色 + 令牌指纹）最近 4 轮对话（仅进程内存，按会话各存一份，10 分钟后丢弃；别的令牌注入的原话不会进入这次请求，最多 50 个会话）、4 个状态标志（未处理告警数、待确认服药数、当前任务类型、是否急停）。**不含称呼、联系方式、读数值**。
 - 护栏：不诊断、不给剂量、不问个人信息；症状类回复转"不舒服"流程，要人帮忙转呼叫帮助；模型回复先过播报安全检查。
 - 管理员可随时 `POST /api/llm {"mode":"off"}` 关闭（重启后恢复 `.env` 的设置）。
 

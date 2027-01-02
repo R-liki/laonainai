@@ -30,7 +30,7 @@
 | M2 语音闭环 | 接口与假后端完成；真模型待测 | 演示用接口注入文本（`POST /api/voice`）或 `ros2 topic pub /home/voice/text`；`home_care_voice` 有唤醒 / ASR / TTS 接口与假后端（单测 63 项），**没在真麦克风 + 真模型上跑过**：识别率、唤醒率、时延都说"待测" |
 | M3 LLM 对话与意图 | 完成单测与 mock 集成；真实模型待测 | 可插拔、默认关闭（§3.4）；55 条改写指令的 mock 评测只证明管线（§5.5），真实模型没配密钥没测（§5.6），不说"模型已验证" |
 | M4 视觉升级 | 骨架完成；检测准确率待测 | 识别用 ArUco（docs/architecture.md"ROS 节点"）；`home_care_vision` 只是骨架（检测接口 + 假检测器 + YOLO 占位，仓库不含权重），检测准确率"待测"，不说 YOLO 已跑通 |
-| M5 手环接入 + 紧急联系 + 隐私 | 后端与接入层完成；真手环待测 | 先问老人的状态机与接口已实现（§3.3）；`home_care_band` 有标准 GATT 适配器与假数据源，**真手环没测**；身份映射 AES-256-GCM 加密 + 角色分级 + 登录失败限速见 docs/privacy.md，61 项测试通过（§5.2） |
+| M5 手环接入 + 紧急联系 + 隐私 | 后端与接入层完成；真手环待测 | 先问老人的状态机与接口已实现（§3.3）；`home_care_band` 有标准 GATT 适配器与假数据源，**真手环没测**；身份映射 AES-256-GCM 加密 + 角色分级 + 登录失败限速见 docs/privacy.md，63 项测试通过（§5.2） |
 | M6 家属端 / 护理端网页 | 四个页面完成 | `/family` 有两份浏览器实测记录（§5.4）；`/screen`、`/login`、`/console` 云端 Chromium 实测 14/14，含配置令牌后的登录与角色放行（§5.5）；真机触屏体验待测 |
 | M7 联调 + 指标 + 答辩材料 | 工具与材料就位；Gazebo 连跑待测 | 本提纲与 `tools/collect_metrics.py` 属于 M7；后端仿真三幕冒烟 10/10，连续 20 次 Gazebo 三幕还没跑（§5.6） |
 
@@ -152,12 +152,12 @@
 
 | 项目 | 结果 | 出处 |
 |---|---|---|
-| 自动化测试 | vitest 360/360：9 个测试文件全部通过（引擎 203 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色与限速 34 · SSE 连接 7 · HTTP 9 + 14） | docs/evidence/vitest_cloud.txt |
+| 自动化测试 | vitest 378/378：9 个测试文件全部通过（引擎 218 · LLM 68 · 播报审计 4 · 随机压力 1 · 身份 20 · 角色与限速 36 · SSE 连接 7 · HTTP 10 + 14） | docs/evidence/vitest_cloud.txt |
 | 三幕冒烟 10 轮 | 10/10；用时 16 s；停车延迟最大 0 ms；巡检一圈 87–89.5 s（仿真时间） | docs/evidence/smoke_10_rounds_cloud.txt |
-| 紧急联系场景 | 9/9 项断言通过 | docs/evidence/emergency_scenarios_cloud.txt |
-| ROS 包纯逻辑单测（不需要 ROS） | pytest 270/270（band 126、voice 63、vision 56、bringup 17、gazebo / bridge 既有 8） | docs/evidence/pytest_ros_cloud.txt |
+| 紧急联系场景 | 14/14 项断言通过（含 VM 实测回归第 8 组） | docs/evidence/emergency_scenarios_cloud.txt |
+| ROS 包纯逻辑单测（不需要 ROS） | pytest 342/342（band 136、voice 63、vision 56、bringup 66、bridge 15、gazebo 6） | docs/evidence/pytest_ros_cloud.txt |
 | 假手环 → 真实后端链路（`/api/bracelet/ingest`） | 8 项全过：正常读数、未佩戴、低电量通知、urgent 告警、恢复、停报 11 s 后按离线 | docs/evidence/fake_band_cloud.txt |
-| 身份加密 / 角色分级与限速 / SSE 重连 | 三个测试文件 61 项全部通过（需第二个测试库） | docs/evidence/identity_roles_cloud.txt |
+| 身份加密 / 角色分级与限速 / SSE 重连 | 三个测试文件 63 项全部通过（需第二个测试库） | docs/evidence/identity_roles_cloud.txt |
 | `/screen` `/login` `/console`（Chromium 无头，含配置令牌的登录） | 14/14；根字号 16 → 18 px（A+）；家属令牌落地 /screen 且称呼可见；家属 403 / 管理员 200 | docs/evidence/pages_ab.txt |
 | LLM 改写指令评测（mock 脚本） | 55/55；规则单独正确 54/55（2027-01-02 补 10 句口语说法）；**只证明评测管线，不代表模型能力**；真实模型待测 | docs/evidence/llm_intent_eval_mock.txt |
 | 户型几何 / 臂展可达性 / 布局导出 | 全部通过 | docs/evidence/geometry_cloud.txt |

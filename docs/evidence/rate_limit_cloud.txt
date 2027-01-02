@@ -1,17 +1,18 @@
-# 登录失败限速 · 强制模式服务实测(curl, 直连, 没有 x-forwarded-for → 所有客户端共用 local 桶)
+# 登录失败限速 + 角色分级 · 强制模式服务实测(curl, 直连, 没有 x-forwarded-for → 所有客户端共用 local 桶)
 
-环境: 云端沙箱 · 第二个服务 http://127.0.0.1:3001(HOME_CARE_TOKEN_FAMILY / HOME_CARE_TOKEN_ADMIN 已配, 专用测试库 5433) · 2027-01-02
-服务代码: 同一轮构建(src/server/api/roles.ts attemptLimiter / knownGood, dispatch.ts 调用处)
+环境: 云端沙箱 · 第二个服务 http://127.0.0.1:3001(HOME_CARE_TOKEN_FAMILY / HOME_CARE_TOKEN_ADMIN 已配, 专用测试库 5433) · 2027-01-02(VM 实测修复后复测)
+服务代码: src/server/api/roles.ts attemptLimiter / knownGood, dispatch.ts 调用处; 路由最低角色见 routes.ts
 
 | 步骤 | 请求 | 结果 |
 |---|---|---|
+| 0 | 家属令牌 → `POST /api/bracelet/ingest` / `voice` / `person` / `robot/action-result`(VM 实测 F8) | 全部 **403**(设备上报 = 管理员; 文本注入 = 护理及以上) |
+| 0 | 家属令牌 → `POST /api/elder/reply {reply:"repeat"}` | **200**(老人大屏固定回答, 只认枚举) |
+| 0 | 管理员令牌 → `POST /api/bracelet/ingest` | 200(机器人桥照常) |
 | 1 | 管理员令牌 GET /api/state | 200(成功过 → knownGood) |
 | 2 | 20 个**不同**的错令牌 wrong-1 … wrong-20 GET /api/state | 1–19: 401; 第 20 个: 429(触发封禁 60 s) |
-| 3 | 封禁期内 wrong-21 GET /api/state | 429 {"code":"too_many_attempts","message":"口令尝试次数过多，请一分钟后再试"} |
-| 4 | 封禁期内 管理员令牌(步骤 1 成功过) | 200(不受连累) |
-| 5 | 封禁期内 家属令牌(页面实测里刚成功过) | 200(不受连累) |
-| 6 | 封禁期内 不带令牌 GET /api/whoami | 200(公开接口不受影响) |
-| 7 | 60 s 后 wrong-22 GET /api/state | 401(封禁到期, 回到正常比对) |
+| 3 | 封禁期内 wrong-21 GET /api/state | 429 |
+| 4 | 封禁期内 管理员令牌 / 家属令牌(之前都成功过) | 200 / 200(不受连累) |
+| 5 | 封禁期内 不带令牌 GET /api/whoami | 200(公开接口不受影响) |
+| 7 | 60 s 后 wrong-22 GET /api/state | 401(封禁到期) |
 
 说明: 内存实现、单进程、重启即清; 直连共用 local 桶是已知取舍(docs/privacy.md §8); 部署在会覆盖 x-forwarded-for 的反向代理后面时设 HOME_CARE_TRUST_PROXY=1 才按地址分桶。
-同一错令牌重复再多次只算 1 次(过期令牌的页面轮询不会连累别人), 穷举必须换令牌 → 第 20 个不同错令牌即封禁; 封禁期内从没成功过的令牌一律 429、不比对。

@@ -1,6 +1,6 @@
 # LLM 意图评测 · 改写指令
 
-日期: 2027/1/2 01:38:57  服务: http://127.0.0.1:3000  模式: off  模型: -(-)  用例: tools/llm_paraphrases.json(55 条)
+日期: 2027/1/2 10:31:40  服务: http://127.0.0.1:3000  模式: off  模型: -(-)  用例: tools/llm_paraphrases.json(55 条)
 
 待测：LLM 未开启（需在 .env 配置 HOME_CARE_LLM_BASE_URL / HOME_CARE_LLM_API_KEY / HOME_CARE_LLM_MODEL）
 
