@@ -2,7 +2,7 @@
 
   假数据源(无需蓝牙):  ros2 launch home_care_band band.launch.py source:=fake device_id:=A01
   真机(需 pip install bleak):  ros2 launch home_care_band band.launch.py source:=bleak address:=XX:XX:XX:XX:XX:XX
-参数: source(bleak|fake) address device_id(A01|A02) rate_hz stale_s profile(fake 用的剧本)
+参数: source(bleak|fake) address device_id(A01) rate_hz stale_s profile(fake 用的剧本)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction

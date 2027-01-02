@@ -5,7 +5,7 @@
 
 **边界(与 `docs/项目计划.md` §4 一致, 写进代码与单测)**:
 摄像头只做人体存在 / 位置与目标物品检测; **图像不落盘**(包里没有任何写图像 / 编码图像 / 开文件的代码, 有单测扫描源码);
-**不识别人脸、不做人脸 / 姿态 / 跌倒检测**; 业务数据只带设备编号 `A01` / `A02`, 不携带姓名。
+**不识别人脸、不做人脸 / 姿态 / 跌倒检测**; 业务数据只带设备编号 `A01`, 不携带姓名。
 
 ```
 /head_camera/image_raw ─▶ vision_node ─▶ Detector.detect() ─▶ Detection(label, score, bbox) ─▶ geometry(方位 / 距离) ─▶ messages(JSON)
@@ -60,12 +60,12 @@
 | `camera_info_topic` | `/head_camera/camera_info` | 内参话题 |
 | `publish_rate_hz` | `2.0` | 处理 / 发布频率上限(相机标称 2 Hz); 更快的帧直接丢 |
 | `min_score` | `0.5` | 低于此分数的检测丢弃 |
-| `device_id` | `A01` | 当前服务的老人设备编号, 只允许 `A01` / `A02`(即后端的 `elder_id`); **只用于日志与审计事件的上下文**, 不把画面里的人绑到编号上 |
+| `device_id` | `A01` | 当前服务的老人设备编号, 只允许 `A01`(即后端的 `elder_id`); **只用于日志与审计事件的上下文**, 不把画面里的人绑到编号上 |
 | `image_width` / `image_height` / `hfov_deg` | `1280` / `960` / `66.0` | 默认内参的来源(URDF 的相机参数); CameraInfo 到了以 K 为准 |
 | `camera_x_m` / `camera_height_m` / `camera_pitch_deg` | `-0.06` / `1.10` / `40.0` | 相机在机器人系的安装位姿(URDF `head_camera_joint`); **改了 URDF 要同步**, 否则距离全错(单测会核对两个 URDF) |
 | `item_plane_z` | `0.62` | 物品支撑面高度(茶几桌面); 估物品距离用 |
 | `person_plane_z` | `0.0` | 人体: 脚踩的地面 |
-| `max_range_m` | `5.0` | 更远的估计丢弃(户型 7 m × 5 m) |
+| `max_range_m` | `5.0` | 更远的估计丢弃(户型 8.4 m × 6.0 m) |
 | `items_topic` / `persons_topic` | 见上表 | 本包自有话题 |
 | `publish_item_pose` | `false` | 是否往 ITEM_POSE 发(见上节) |
 | `item_pose_topic` / `map_frame` / `base_frame` | `/home/detect/item_pose` / `map` / `base_footprint` | ITEM_POSE 契约与 TF 帧名 |
@@ -95,7 +95,7 @@
 - **框底边 ≠ 接触点**: 检测框把阴影 / 倒影框进来, 或物体悬空、被遮挡, 底边就不是接触处。
 - **地面不平 / 机器人俯仰**: 假设地面水平、相机只有俯仰没有滚转 / 偏航; 机器人停在斜坡或被撞歪时全偏。
 - **相机安装位姿是参数**: 与 URDF 写死的值一致, 但 base_footprint 离地 1 cm 等细节没有算进去。
-- **人体不是站直的**: 坐着 / 躺着的老人(如卧床的 A02)框底边不在地面, 距离估计没有意义; 节点**不判断姿态**, 这也是不做跌倒检测的原因之一。
+- **人体不是站直的**: 坐着 / 躺着的老人(如坐在沙发的 A01)框底边不在地面, 距离估计没有意义; 节点**不判断姿态**, 这也是不做跌倒检测的原因之一。
 - **图像分辨率**: 1 个像素的框误差在远处放大(远处目标在图像里只占几行, 桌面上越远越靠上)。
 - 内参: Gazebo 的 CameraInfo 与针孔公式一致; 真机镜头畸变未建模。
 
@@ -154,7 +154,7 @@ ros2 run home_care_vision vision --ros-args -p detector:=fake -p fake_profile:=t
 ros2 topic echo /home/detect/vision/items      # 期望 3 件物品, id = remote / cup / tissue_pack
 ros2 topic echo /home/detect/vision/persons    # table 剧本没有人体 → persons: []
 # 3. 切剧本 / 参数校验
-ros2 run home_care_vision vision --ros-args -p detector:=fake -p fake_profile:=person -p device_id:=A02
+ros2 run home_care_vision vision --ros-args -p detector:=fake -p fake_profile:=person -p device_id:=A01
 ros2 run home_care_vision vision --ros-args -p device_id:=A03          # 期望: 中文 ValueError 退出
 ros2 run home_care_vision vision --ros-args -p detector:=yolo          # 没装 ultralytics: 期望中文 ModuleNotFoundError
 # 4. Gazebo 里(需要 home_sim 在跑): use_sim_time 必须开

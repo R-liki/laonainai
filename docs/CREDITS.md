@@ -15,10 +15,11 @@
 
 | 模型 | 来源 | 许可 | 用途 |
 |---|---|---|---|
-| 家具视觉网格 `models/home_furniture/meshes/*.obj`（+ `model.config` / `model.sdf`） | 本仓库脚本生成：`tools/sculta_models.py`（Sculta-Pipe 脚本 + 后处理，离线调用 `sculta-3d` 0.6.0） | 本项目自己的输出，随本项目许可；生成工具 sculta 为 MIT，仓库不含该工具（见上） | home.world 里 9 件家具的 `<visual>`（碰撞仍由 world 里的 `<box>` 负责） |
+| 家具视觉网格 `models/home_furniture/meshes/*.obj`（+ `model.config` / `model.sdf`） | 本仓库脚本生成：`tools/sculta_models.py`（Sculta-Pipe 脚本 + 后处理，离线调用 `sculta-3d` 0.6.0） | 本项目自己的输出，随本项目许可；生成工具 sculta 为 MIT，仓库不含该工具（见上） | home.world 里 10 件家具的 `<visual>`（含普通家用床；碰撞仍由 world 里的 `<box>` 负责） |
 | 官方骨骼动画（`walk / stand / sitting / sit_down / talk_a / talk_b .dae`） | Gazebo Classic 11 自带（`/usr/share/gazebo-11/media/models/`） | 随 gazebo11 软件包（Apache-2.0 / BSD 系） | A01 客厅可动老人（actor） |
-| `ElderLadyPatient` → 本仓库 `models/elder_bed/` | Gazebo Fuel 模型，由医护工作区下载到 `~/.gazebo/models/`（原件只读，复制时去掉了网格碰撞、改名为 `elder_bed`）。描述注明：角色由 Autodesk Character Generator 生成，姿势来自 Mixamo | **`model.config` 没有许可字段、作者为空**。本地仿真演示可用；**公开仓库前请先确认许可**，或改为不提交模型、由脚本从 Fuel 下载 | A02 卧室卧床老人 |
-| `MaleVisitorSit` / `FemaleVisitorSit` | 同上 | 同上 | 备用坐姿人物 |
+| `MaleVisitorSit` → 本仓库 `models/elder_sit/` | Gazebo Fuel / 医护工作区官方模型只读复制；删除 `Phone.001` 手机网格（28 面），材质改名 `elder_surface`，纹理重上色为灰白头发/眉毛 + 蓝灰上衣；描述注明：角色由 Autodesk Character Generator 生成，姿势来自 Mixamo | **`model.config` 没有许可字段、作者为空**。本地仿真演示可用；**公开仓库前请先确认许可**，或改为不提交模型、由脚本从 Fuel 下载 | 唯一老人 A01（客厅沙发坐姿看电视，仅视觉） |
+| `home_tv` | 本仓库自建纯 SDF primitive 模型（底座、颈部、黑色边框、亮屏风景） | 本项目自己的输出，随本项目许可 | 客厅电视柜上的 65 英寸电视机（仅视觉） |
+| `FemaleVisitorSit` | 同上 | 同上 | 备用坐姿人物（本版未使用） |
 
 - 导入任何第三方 3D 模型时，以下载页 / `model.config` 当时标注的许可为准，并在此登记。
 - 本仓库**不包含** Grab3D / Sloyd 等写实角色模型；若日后实验导入，须先减面并在此登记许可。

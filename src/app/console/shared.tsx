@@ -11,8 +11,8 @@ import type { LiveError } from "@/app/lib/useLive";
 /** 总览(1 s 轮询 + SSE): 老人手环 / 告警 / 机器人 / 时钟 / 紧急呼叫 */
 export const STATE_PATH = "state?show_names=1" as const;
 /** 原始读数: 护理及以上角色可见(caregiver), 家属 403; 每台设备是一个独立的键 */
-export const VITALS = { A01: "vitals?limit=60&device_id=A01", A02: "vitals?limit=60&device_id=A02" } as const;
-export const ELDERS = ["A01", "A02"] as const;
+export const VITALS = { A01: "vitals?limit=60&device_id=A01" } as const;
+export const ELDERS = ["A01"] as const;
 /** 列表类数据(5 s 轮询, 不每秒拉) */
 export const LIST = {
   summary: "summary",

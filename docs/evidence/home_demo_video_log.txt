@@ -1,0 +1,88 @@
+[16:56:25] ===== 居家养老演示（新场景）开始 =====
+[16:56:25] reset -> {'ok': True, 'message': '已重置', 'run': 806, 'clock': 'realtime'}
+[16:56:25] mode external -> {'ok': True, 'message': '执行器切换为 external'}
+[16:56:29] ACT1 巡检开始
+[16:56:29] start_patrol -> {'ok': True, 'message': '巡检已排入任务(1 圈)', 'taskId': 'R806-T0001'}
+[16:56:29]   ... 巡检中 task=patrol/nav queue=0 pose=(0.70,0.80) tray=None holding=None
+[16:56:40]   ... 巡检中 task=patrol/nav queue=0 pose=(0.70,0.80) tray=None holding=None
+[16:56:51]   ... 巡检中 task=patrol/nav queue=0 pose=(0.70,0.80) tray=None holding=None
+[16:57:01]   ... 巡检中 task=patrol/dwell queue=0 pose=(2.74,3.31) tray=None holding=None
+[16:57:03]   到达 P1: 手环在线 心率73 血氧97% NORMAL
+[16:57:11]   ... 巡检中 task=patrol/nav queue=0 pose=(2.74,3.31) tray=None holding=None
+[16:57:22]   ... 巡检中 task=patrol/nav queue=0 pose=(2.74,3.31) tray=None holding=None
+[16:57:33]   ... 巡检中 task=patrol/nav queue=0 pose=(2.74,3.31) tray=None holding=None
+[16:57:38]   到达 P2: 手环在线 心率74 血氧98% NORMAL
+[16:57:43]   ... 巡检中 task=patrol/nav queue=0 pose=(3.94,5.38) tray=None holding=None
+[16:57:54]   ... 巡检中 task=patrol/nav queue=0 pose=(3.94,5.38) tray=None holding=None
+[16:58:04]   ... 巡检中 task=patrol/nav queue=0 pose=(3.94,5.38) tray=None holding=None
+[16:58:15]   ... 巡检中 task=patrol/dwell queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:58:16]   到达 P3: 手环在线 心率73 血氧97% NORMAL
+[16:58:25]   ... 巡检中 task=patrol/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:58:36]   ... 巡检中 task=patrol/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:58:46]   ... 巡检中 task=patrol/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:58:57]   ... 巡检中 task=patrol/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:59:08]   ... 巡检中 task=patrol/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[16:59:19]   ... 巡检中 task=patrol/dwell queue=0 pose=(0.73,0.81) tray=None holding=None
+[16:59:20]   到达 P0: 手环在线 心率74 血氧98% NORMAL
+[16:59:20] 巡检报告 done: 到点 4/4 用时 171s 平均误差 0.0227m
+[16:59:20]   OK 巡检任务结束回位 (0.0s) task=None/None queue=0 pose=(0.73,0.81) tray=None holding=None
+[16:59:22] ACT2 取物：帮我拿遥控器
+[16:59:22] voice 帮我拿遥控器 -> {'ok': True, 'message': '开始取遥控器', 'taskId': 'R806-T0002', 'intent': 'fetch'}
+[16:59:22]   ... 到茶几前确认 (0s) task=fetch/nav_p1 queue=0 pose=(0.73,0.81) tray=None holding=None
+[16:59:30]   ... 到茶几前确认 (8s) task=fetch/nav_p1 queue=0 pose=(0.73,0.81) tray=None holding=None
+[16:59:39]   ... 到茶几前确认 (16s) task=fetch/nav_p1 queue=0 pose=(0.73,0.81) tray=None holding=None
+[16:59:47]   ... 到茶几前确认 (24s) task=fetch/detect queue=0 pose=(2.74,3.30) tray=None holding=None
+[16:59:55]   ... 到茶几前确认 (32s) task=fetch/detect queue=0 pose=(2.74,3.30) tray=None holding=None
+[16:59:58]   OK 到茶几前确认 (35.9s) task=fetch/confirm queue=0 pose=(2.74,3.31) tray=None holding=None
+[17:00:01] voice 是 -> {'ok': True, 'message': '已确认, 开始抓取', 'taskId': 'R806-T0002', 'intent': 'yes'}
+[17:00:01]   ... 抓取并到沙发旁递送 (0s) task=fetch/grasp queue=0 pose=(2.74,3.31) tray=None holding=None
+[17:00:09]   ... 抓取并到沙发旁递送 (8s) task=fetch/grasp queue=0 pose=(2.74,3.31) tray=None holding=None
+[17:00:17]   ... 抓取并到沙发旁递送 (16s) task=fetch/place_tray queue=0 pose=(2.74,3.31) tray=None holding=remote
+[17:00:26]   ... 抓取并到沙发旁递送 (24s) task=fetch/stow queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:00:34]   ... 抓取并到沙发旁递送 (32s) task=fetch/nav_p2 queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:00:42]   ... 抓取并到沙发旁递送 (41s) task=fetch/nav_p2 queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:00:50]   ... 抓取并到沙发旁递送 (49s) task=fetch/nav_p2 queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:00:58]   ... 抓取并到沙发旁递送 (57s) task=fetch/nav_p2 queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:01:06]   ... 抓取并到沙发旁递送 (65s) task=fetch/nav_p2 queue=0 pose=(2.74,3.31) tray=remote holding=None
+[17:01:07]   OK 抓取并到沙发旁递送 (65.9s) task=fetch/handover queue=0 pose=(3.93,5.40) tray=remote holding=None
+[17:01:10] voice 拿到了 -> {'ok': True, 'message': '已记录物品取走', 'intent': 'taken'}
+[17:01:10]   ... 取物结束回位 (0s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:18]   ... 取物结束回位 (8s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:26]   ... 取物结束回位 (16s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:34]   ... 取物结束回位 (24s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:43]   ... 取物结束回位 (32s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:51]   ... 取物结束回位 (40s) task=return_home/nav queue=0 pose=(3.93,5.40) tray=None holding=None
+[17:01:57]   OK 取物结束回位 (47.0s) task=None/None queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:01:59] ACT3 卧室床边服药提醒
+[17:01:59] med/trigger -> {'ok': True, 'message': '服药提醒已排入任务', 'taskId': 'R806-T0004'}
+[17:01:59]   ... 到达卧室床边 P3 提醒 (0s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:07]   ... 到达卧室床边 P3 提醒 (8s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:15]   ... 到达卧室床边 P3 提醒 (16s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:23]   ... 到达卧室床边 P3 提醒 (24s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:32]   ... 到达卧室床边 P3 提醒 (32s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:40]   ... 到达卧室床边 P3 提醒 (40s) task=med_remind/nav queue=0 pose=(0.71,0.81) tray=None holding=None
+[17:02:42]   OK 到达卧室床边 P3 提醒 (42.5s) task=med_remind/waiting queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:02:46] voice 我吃了 -> {'ok': True, 'message': '已确认服药', 'taskId': 'R806-T0004', 'intent': 'med_ack'}
+[17:02:46]   ... 服药确认后回位 (0s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:02:54]   ... 服药确认后回位 (8s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:02]   ... 服药确认后回位 (16s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:10]   ... 服药确认后回位 (24s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:18]   ... 服药确认后回位 (32s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:26]   ... 服药确认后回位 (40s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:34]   ... 服药确认后回位 (48s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:42]   ... 服药确认后回位 (57s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:50]   ... 服药确认后回位 (65s) task=return_home/nav queue=0 pose=(5.88,4.04) tray=None holding=None
+[17:03:52]   OK 服药确认后回位 (66.2s) task=None/None queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:03:54] ACT4 健康告警演示
+[17:03:54] sim/band mild -> {'ok': True, 'message': '手环 A01 模拟状态: mild'}
+[17:03:54]   ... 手环异常告警出现 (0s) task=None/None queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:04:00]   OK 手环异常告警出现 (6.1s) task=emergency/waiting queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:04:00] 告警: R806-AL0001 items=['心率偏快'] phase=ask
+[17:04:02] voice 需要 -> {'ok': True, 'message': '已联系家属并拨打 120', 'alertId': 'R806-AL0001', 'state': 'escalated', 'callId': 'R806-EC0001', 'intent': 'need_help'}
+[17:04:02]   OK 升级通知家属/呼叫120 (0.0s) task=emergency/waiting queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:04:04] 紧急呼叫记录: [{'callId': 'R806-EC0001', 'alertId': 'R806-AL0001', 'elderId': 'A01', 'trigger': 'accepted', 'channels': ['family', '120'], 'status': 'triggered', 'createdAt': '2027-01-02T09:04:02.262Z', 'resolvedAt': None, 'resolvedBy': None, 'note': '老人回答: 需要'}]
+[17:04:04] 家属标记已处理 -> {'ok': True, 'message': '已标记处理完毕', 'callId': 'R806-EC0001', 'status': 'handled', 'alertId': 'R806-AL0001', 'alertState': 'handled'}
+[17:04:05] sim/band recover -> {'ok': True, 'message': '手环 A01 模拟状态: normal'}
+[17:04:05]   ... 读数恢复告警关闭 (0s) task=None/None queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:04:08]   OK 读数恢复告警关闭 (3.0s) task=None/None queue=0 pose=(0.73,0.79) tray=None holding=None
+[17:04:08] ===== 完整演示结束 =====

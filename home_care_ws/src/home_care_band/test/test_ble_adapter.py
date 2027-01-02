@@ -238,13 +238,13 @@ def test_bad_frames_are_ignored_without_crashing():
 def test_one_shot_connect_and_disconnect():
     messages = []
     fake = FakeBleakClient(ADDR)
-    src = BleakBandSource(ADDR, "A02", backend=fake, log=messages.append)
+    src = BleakBandSource(ADDR, "A01", backend=fake, log=messages.append)
 
     async def scenario():
         await src.connect()
         fake.push(HR, hr_bytes(64))
         fake.push(PLX, plx_bytes(99, 64))
-        assert src.sample().to_ingest_json() == {"device_id": "A02", "hr": 64.0, "spo2": 99.0, "battery": 85.0, "link_state": "online", "wearing": True}
+        assert src.sample().to_ingest_json() == {"device_id": "A01", "hr": 64.0, "spo2": 99.0, "battery": 85.0, "link_state": "online", "wearing": True}
         await src.disconnect()
         assert src.sample().link_state == "offline" and not fake.is_connected
 

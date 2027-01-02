@@ -10,59 +10,56 @@
 """
 from __future__ import annotations
 
-ROOM = {"width": 7.0, "depth": 5.0, "wall_thickness": 0.12, "wall_height": 1.5}
-PARTITION = {"x": 4.4, "door_y": [2.0, 2.9]}
+ROOM = {"width": 8.4, "depth": 6.0, "wall_thickness": 0.12, "wall_height": 1.5}
+PARTITION = {"x": 5.4, "door_y": [2.5, 3.5]}
 
 # box = [x0, x1, y0, y1]
 FURNITURE = [
-    {"id": "sofa", "name": "沙发", "box": [1.10, 2.90, 4.10, 4.85], "height": 0.75, "color": "0.45 0.55 0.70 1"},
-    {"id": "coffee_table", "name": "茶几", "box": [1.60, 2.80, 2.65, 3.25], "height": 0.62, "color": "0.60 0.45 0.30 1"},
-    {"id": "tv_cabinet", "name": "电视柜", "box": [1.30, 3.10, 0.10, 0.50], "height": 0.50, "color": "0.35 0.30 0.28 1"},
+    {"id": "sofa", "name": "沙发", "box": [1.60, 3.40, 5.20, 5.95], "height": 0.75, "color": "0.45 0.55 0.70 1"},
+    {"id": "coffee_table", "name": "茶几", "box": [2.15, 3.35, 3.65, 4.25], "height": 0.62, "color": "0.60 0.45 0.30 1"},
+    {"id": "tv_cabinet", "name": "电视柜", "box": [1.85, 3.65, 0.14, 0.54], "height": 0.50, "color": "0.35 0.30 0.28 1"},
     {"id": "charger", "name": "充电座", "box": [0.08, 0.28, 0.65, 0.95], "height": 0.15, "color": "0.15 0.60 0.35 1"},
-    {"id": "bed", "name": "床", "box": [5.70, 6.90, 2.85, 4.85], "height": 0.55, "color": "0.85 0.85 0.90 1"},
-    {"id": "nightstand", "name": "床头柜", "box": [5.225, 5.675, 4.40, 4.80], "height": 0.55, "color": "0.55 0.40 0.28 1"},
-    {"id": "bookshelf", "name": "书架(背景)", "box": [5.40, 6.60, 0.02, 0.30], "height": 1.20, "color": "0.50 0.38 0.25 1"},
-    {"id": "sideboard", "name": "餐边柜(背景)", "box": [3.50, 4.30, 0.02, 0.40], "height": 0.80, "color": "0.50 0.38 0.25 1"},
+    {"id": "bed", "name": "家用床", "box": [6.50, 8.00, 3.55, 5.55], "height": 0.60, "color": "0.62 0.69 0.76 1"},
+    {"id": "nightstand", "name": "床头柜", "box": [5.65, 6.10, 4.95, 5.35], "height": 0.55, "color": "0.55 0.40 0.28 1"},
+    {"id": "bookshelf", "name": "书架(背景)", "box": [6.35, 7.55, 0.02, 0.30], "height": 1.20, "color": "0.50 0.38 0.25 1"},
+    {"id": "sideboard", "name": "餐边柜(背景)", "box": [4.35, 5.15, 0.02, 0.40], "height": 0.80, "color": "0.50 0.38 0.25 1"},
     # 厨房 / 餐厅一角: 只做视觉背景, 不设航点, 不开放导航(见 check_home_geometry 的"背景件离路线"校验)
-    {"id": "kitchen_counter", "name": "厨房台面(背景)", "box": [0.00, 0.60, 1.60, 3.40], "height": 0.90, "color": "0.82 0.82 0.80 1"},
-    {"id": "dining_table", "name": "餐桌(背景)", "box": [0.15, 0.95, 4.15, 4.85], "height": 0.75, "color": "0.70 0.55 0.35 1"},
+    {"id": "kitchen_counter", "name": "厨房台面(背景)", "box": [0.00, 0.60, 1.80, 3.60], "height": 0.90, "color": "0.82 0.82 0.80 1"},
+    {"id": "dining_table", "name": "餐桌(背景)", "box": [0.30, 1.10, 4.95, 5.65], "height": 0.75, "color": "0.70 0.55 0.35 1"},
 ]
 DECOR_IDS = ["bookshelf", "sideboard", "kitchen_counter", "dining_table"]
 
-# 老人(只放编号,姓名单独存 identity schema)。
-#   visual = "actor_walk"  : Gazebo 官方骨骼动画 actor, 按 ACTORS 里的航点轨迹走动(无碰撞体, 不进地图/代价地图)
-#   visual = "bed_patient" : 卧床老人, 用 models/elder_bed(复制自医护的 ElderLadyPatient), 碰撞由床盒子负责
+# 唯一老人(A01 李爷爷)。姓名单独存 identity schema。
+#   visual = "elder_sit"   : 静态坐姿高精网格 models/elder_sit(复用医护 MaleVisitorSit, 去掉手机/灰发), 坐在沙发左座看电视
+#   visual = "actor_walk"  : (保留支持) Gazebo 官方骨骼动画 actor, 无碰撞体
 #   visual = "cylinder"    : 圆柱占位(默认), 站立的(on_furniture=None)会进导航障碍物
 ELDERS = [
-    {"id": "A01", "device_id": "A01", "room": "living", "pose": [3.30, 3.60, -90.0], "radius": 0.20, "on_furniture": None, "visual": "actor_walk"},
-    {"id": "A02", "device_id": "A02", "room": "bedroom", "pose": [6.30, 3.93, 0.0], "radius": 0.30, "on_furniture": "bed", "visual": "bed_patient"},
+    {"id": "A01", "device_id": "A01", "room": "living", "pose": [2.00, 5.56, -90.0], "radius": 0.25,
+     "on_furniture": "sofa", "visual": "elder_sit", "model_yaw_offset_deg": 90.0},
 ]
 
-# 可动老人(Gazebo actor)。skin/animation 用 Gazebo Classic 11 自带的官方骨骼动画文件, 零下载。
-# waypoints = [到达时刻 s, x, y, 朝向 yaw°]; 相邻航点之间匀速直线, 走完最后一点回到第一点循环。
-# 老人步速按 0.25–0.3 m/s; 路线避开茶几/沙发/电视柜和机器人 P0–P3 巡检路线的主要停靠点。
+# 老人真值位姿轨迹(给 elder_pose_sim 用): 唯一老人静坐沙发, 两个重合航点表示静止。
 ACTOR_SKIN = "/usr/share/gazebo-11/media/models/walk.dae"
 ACTORS = {
-    "A01": {"animation": "walking", "loop_s": 36.0, "waypoints": [
-        [0.0, 3.30, 3.60, -90.0],   # 茶几东侧, 面向南
-        [9.0, 3.30, 1.20, 180.0],   # 向南走到客厅南通道
-        [18.0, 1.00, 1.20, 90.0],   # 向西走到电视柜西侧
-        [27.0, 1.00, 3.60, 20.0],   # 向北走到沙发前
-        [31.0, 2.00, 3.80, -9.0],   # 沿沙发与茶几之间的通道向东
-        [36.0, 3.30, 3.60, -90.0],  # 回到起点(与首点重合, 循环无缝)
+    "A01": {"animation": "sitting", "loop_s": 10.0, "waypoints": [
+        [0.0, 2.00, 5.56, -90.0],
+        [10.0, 2.00, 5.56, -90.0],
     ]},
 }
-# 卧床老人模型(长轴在模型 x 方向): 由 build_home_world.py 以 yaw 旋转放到床盒子上。
-BED_MODEL = {"name": "elder_bed", "size_xyz": [2.141, 1.089, 1.028], "center_offset_x": 0.080, "yaw_deg": -90.0}
+# 坐姿老人模型: 模型默认面向 -Y(前伸双腿朝 -Y), 所以 Gazebo 里的 yaw = 逻辑朝向 + model_yaw_offset_deg。
+SIT_MODEL = {"name": "elder_sit", "size_xyz": [0.455, 0.781, 1.300]}
 
-PILLBOX = {"pose": [5.45, 4.60, 0.57], "size": [0.12, 0.08, 0.04]}
+# 65 英寸电视: 放在电视柜顶面, 正面朝北(+Y)对着沙发; 尺寸约 1.45×0.83 m。
+TV_MODEL = {"name": "home_tv", "size_xyz": [1.45, 0.22, 0.83], "pose": [2.75, 0.30, 0.50]}
 
-# doc_pose = 项目文档 v1.0 的建议值; pose = 可达性/几何核验后的采用值。
+PILLBOX = {"pose": [5.875, 5.15, 0.57], "size": [0.12, 0.08, 0.04]}
+
+# doc_pose = 项目文档 v1.0 的建议值; pose = 可达性/几何核验后的采用值(8.4×6.0 m 户型)。
 WAYPOINTS = [
     {"id": "P0", "name": "起点/充电位", "room": "living", "pose": [0.70, 0.80, 0.0], "doc_pose": [0.70, 0.80, 0.0]},
-    {"id": "P1", "name": "茶几前抓取位", "room": "living", "pose": [2.20, 2.33, 90.0], "doc_pose": [2.20, 2.30, 90.0]},
-    {"id": "P2", "name": "沙发旁递送位", "room": "living", "pose": [3.45, 4.30, 180.0], "doc_pose": [3.45, 4.30, 180.0]},
-    {"id": "P3", "name": "卧室服药提醒位", "room": "bedroom", "pose": [5.00, 3.55, 90.0], "doc_pose": [5.00, 3.55, 90.0]},
+    {"id": "P1", "name": "茶几前抓取位", "room": "living", "pose": [2.75, 3.33, 90.0], "doc_pose": [2.75, 3.30, 90.0]},
+    {"id": "P2", "name": "沙发旁递送位", "room": "living", "pose": [3.95, 5.40, 180.0], "doc_pose": [3.95, 5.40, 180.0]},
+    {"id": "P3", "name": "卧室床边服药提醒位", "room": "bedroom", "pose": [5.875, 4.05, 90.0], "doc_pose": [5.875, 4.05, 90.0]},
 ]
 PATROL_ROUTE = ["P1", "P2", "P3", "P0"]  # 从 P0 出发: P0→P1→P2→P3→P0
 
@@ -71,22 +68,22 @@ PATROL_ROUTE = ["P1", "P2", "P3", "P0"]  # 从 P0 出发: P0→P1→P2→P3→P0
 # 所以长条物体的长轴必须大致指向肩关节(见 arm_reachability.py 的推导)。
 ITEMS = [
     {"id": "remote", "name": "遥控器", "aliases": ["遥控器", "遥控"], "color_name": "黑色", "marker_id": 0,
-     "pose": [2.20, 2.735, 0.630], "size": [0.16, 0.05, 0.02], "yaw_deg": 118.0, "round": False,
+     "pose": [2.75, 3.735, 0.630], "size": [0.16, 0.05, 0.02], "yaw_deg": 118.0, "round": False,
      "mass_kg": 0.12, "enabled": True},
     {"id": "cup", "name": "小水杯", "aliases": ["水杯", "杯子"], "color_name": "蓝色", "marker_id": 1,
-     "pose": [2.43, 2.71, 0.665], "size": [0.055, 0.055, 0.09], "yaw_deg": 0.0, "round": True,
+     "pose": [2.98, 3.71, 0.665], "size": [0.055, 0.055, 0.09], "yaw_deg": 0.0, "round": True,
      "mass_kg": 0.20, "enabled": True},
     {"id": "tissue_pack", "name": "手帕纸", "aliases": ["手帕纸", "纸巾包", "纸巾"], "color_name": "白色", "marker_id": 2,
-     "pose": [2.32, 2.72, 0.635], "size": [0.105, 0.055, 0.03], "yaw_deg": 93.0, "round": False,
+     "pose": [2.87, 3.72, 0.635], "size": [0.105, 0.055, 0.03], "yaw_deg": 93.0, "round": False,
      "mass_kg": 0.03, "enabled": True},
     {"id": "tissue_box", "name": "纸巾盒", "aliases": ["纸巾盒", "抽纸"], "color_name": "白色", "marker_id": 3,
-     "pose": [2.20, 2.95, 0.665], "size": [0.22, 0.12, 0.09], "yaw_deg": 0.0, "round": False,
+     "pose": [2.75, 3.95, 0.665], "size": [0.22, 0.12, 0.09], "yaw_deg": 0.0, "round": False,
      "mass_kg": 0.25, "enabled": False},
 ]
 # ArUco DICT_4X4_50 的 0–2 号(1=白), 世界文件里直接用小方块拼出, 不依赖贴图。
 ARUCO_4X4 = {0: ["1011", "0101", "0011", "0010"], 1: ["0000", "1111", "1001", "1010"], 2: ["0011", "0011", "0010", "1101"]}
 MARKER_SIZE = {"remote": 0.036, "cup": 0.030, "tissue_pack": 0.036}
-DOC_REMOTE_POSE = [2.20, 2.76, 0.63]
+DOC_REMOTE_POSE = [2.75, 3.76, 0.63]
 
 # 机器人坐标系: x 向前, y 向左, z 向上; 原点在底盘中心地面投影。
 ROBOT = {

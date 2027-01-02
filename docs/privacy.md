@@ -6,7 +6,7 @@
 
 ## 1. 总原则
 
-- **假名化**：业务表、事件、通知、日志里只出现编号（`A01` / `A02`）。"编号 ↔ 称呼 / 家属联系方式"单独放在 `identity.elder_identity`，并且**加密保存**。
+- **假名化**：业务表、事件、通知、日志里只出现唯一编号 `A01`。"编号 ↔ 称呼 / 家属联系方式"单独放在 `identity.elder_identity`，并且**加密保存**。
 - **默认只显示编号**：接口加 `?show_names=1` 才带称呼，而且只有家属及以上角色有效。
 - **不采集人脸、图像不落盘**：人体检测只接收结构化字段，带图像或身份字段一律拒收。
 - **语音只存识别后的文本**，音频不进后端。
@@ -39,7 +39,7 @@
 
 **算法与格式**：AES-256-GCM（认证加密：密文被改动、被挪到别的行或别的字段都解不开）。每个值独立随机 12 字节 IV，附 16 字节校验标签。存储格式是文本 `v1:<iv base64>:<密文 base64>:<tag base64>`，所以老库的 text 列不用迁移。
 
-**绑定行与字段（AAD）**：加密时把 `identity:elder_identity:<编号>:<字段>` 作为附加认证数据。把 A01 的称呼密文复制到 A02 那一行、或把称呼密文复制到联系方式列，解密都会失败，接口按"称呼不可用"处理。
+**绑定行与字段（AAD）**：加密时把 `identity:elder_identity:<编号>:<字段>` 作为附加认证数据。把 A01 的称呼密文复制到别的行、或把称呼密文复制到联系方式列，解密都会失败，接口按"称呼不可用"处理。
 
 **密钥来源**（二选一，环境变量优先）：
 
@@ -53,7 +53,7 @@
 **丢失或更换密钥的后果**：用旧密钥加密的行解不开，接口里**只显示编号**；不会报错、不会 500，告警、紧急联系等其它功能不受影响；服务日志提示一次（提示里不含明文）。
 
 - 找回原密钥（放回文件或设到 `HOME_CARE_IDENTITY_KEY`）→ 重启后称呼立即恢复。密文不会被新密钥"重新加密"，所以换回去总能恢复。
-- 找不回 → 该行无法恢复，由管理员重新填写（`PUT /api/identity/:id`）。**`reset` 不会让称呼回来**：映射行还在、只是解不开，`reset` 只补缺不覆盖；演示映射（张奶奶 / 李爷爷）也一样要重新填写。所以删掉 `.secrets/` 之后重跑既有演示或回归测试，会看到"只显示编号"——这是设计行为，不是故障。
+- 找不回 → 该行无法恢复，由管理员重新填写（`PUT /api/identity/:id`）。**`reset` 不会让称呼回来**：映射行还在、只是解不开，`reset` 只补缺不覆盖；演示映射（李爷爷）也一样要重新填写。所以删掉 `.secrets/` 之后重跑既有演示或回归测试，会看到"只显示编号"——这是设计行为，不是故障。
 
 **明文只出现在两个地方**：管理员的 `GET / PUT /api/identity` 的请求与响应；家属及以上请求 `?show_names=1` 时响应里的称呼字段。事件与日志只有编号（`identity_changed { elderId }`、`identity_deleted { elderId }`）。
 
@@ -120,7 +120,7 @@ curl -s -X DELETE -H 'x-api-key: <管理员令牌>' localhost:3000/api/identity/
 | 做法 | 效果 |
 |---|---|
 | 等待 24 小时 | 原始读数（`vitals`）与事件流（`events`，含语音原话、对话记录）自动删除 |
-| `POST /api/reset`（管理员） | 清空告警、呼叫、服药记录、任务、巡检、通知等**全部业务表**，开新一轮；身份映射**保留**，只补回被删除的演示映射（张奶奶 / 李爷爷） |
+| `POST /api/reset`（管理员） | 清空告警、呼叫、服药记录、任务、巡检、通知等**全部业务表**，开新一轮；身份映射**保留**，只补回被删除的演示映射（A01 李爷爷） |
 | `POST /api/reset {"keep_history":true}` | 开新一轮但保留历史 |
 | `DELETE /api/identity/:id`（管理员） | 删除该编号的映射，之后只显示编号；事件里只记 `identity_deleted { elderId }` |
 | `logs/*.jsonl` | 不自动清理，按需手动删除 |
@@ -154,8 +154,8 @@ HOME_CARE_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/app_db
 
 # 服务运行中（默认 5432 库）：
 curl -s localhost:3000/api/whoami                         # 演示模式 → enforced:false, role:"admin"
-curl -s localhost:3000/api/state | grep -c 张奶奶          # 0：默认只显示编号
-curl -s 'localhost:3000/api/state?show_names=1' | grep -o 张奶奶   # 有称呼
+curl -s localhost:3000/api/state | grep -c 李爷爷          # 0：默认只显示编号
+curl -s 'localhost:3000/api/state?show_names=1' | grep -o 李爷爷   # 有称呼
 curl -s localhost:3000/api/privacy | grep -o '"identity_encrypted":[a-z]*\|"identity_key_source":"[a-z]*"\|"roles_enforced":[a-z]*'
 ls -l .secrets/identity.key                               # -rw-------（权限 0600）
 # 库里是密文，不是明文：

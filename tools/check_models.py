@@ -421,7 +421,7 @@ def markdown(log, rows, world_bytes: int) -> str:
                    f"{r['exceed'] * 1000:.2f} | {r['inset'] * 1000:.1f} | {'PASS' if r['ok'] else 'FAIL'} |")
     total = sum(r["tris"] for r in rows)
     out += ["", f"合计: {len(rows)} 件家具, {sum(r['parts'] for r in rows)} 个网格 visual, {total} 个三角形; "
-           "床的视觉来自 models/elder_bed(不改), 可抓取物 / ArUco 板 / 老人模型 / 墙 / 地面未动", "",
+           "普通家用床视觉来自 home_furniture 网格, 可抓取物 / ArUco 板 / 老人模型 / 墙 / 地面未动", "",
            "## 每个部件(包围盒相对“地面上的碰撞盒中心”, m)", "",
             "| 网格 | 三角形数 | 包围盒(模型系, m) | 颜色 diffuse |", "|---|---|---|---|"]
     for r in rows:

@@ -24,7 +24,7 @@ function leg(e: Engine, t: Task) {
 
 function record(e: Engine, t: Task, reached: boolean) {
   const wp = waypoint(targetOf(t));
-  const deviceId = wp.room === "bedroom" ? "A02" : "A01";
+  const deviceId = "A01"; // 唯一老人: 客厅/卧室巡检点都读同一只手环 A01
   const m = e.s.monitors[deviceId];
   const s = e.s.bracelets[deviceId].last;
   const online = !!s && s.link === "online" && m.deviceIssue !== "offline";

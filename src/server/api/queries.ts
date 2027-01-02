@@ -127,7 +127,7 @@ export function reportMarkdown(r: PatrolReport): string {
 /** 子女端当日摘要: 只汇总本轮数据库记录, 只含编号。 */
 export async function familySummary(run: number) {
   const [alertRows, medRows, noteRows, reportRows, taskRows] = await Promise.all([listAlerts(run), listMedLogs(run), listNotifications(run), listReports(run), listTasks(run)]);
-  const elders = ["A01", "A02"].map((id) => {
+  const elders = ["A01"].map((id) => {
     const meds = medRows.filter((m) => m.elderId === id);
     const vital = alertRows.filter((a) => a.elderId === id && a.type === "vital_abnormal");
     const taken = meds.filter((m) => m.ackedAt && m.state !== "refused").length;

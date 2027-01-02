@@ -1,8 +1,9 @@
 """由唯一真源生成 Gazebo Classic 11 的 home.world。
 
-老人不再用圆柱占位:
-  - visual=actor_walk  -> Gazebo 官方骨骼动画 <actor>(walk.dae), 按航点轨迹走动, 无碰撞体
-  - visual=bed_patient -> <include> models/elder_bed(医护的 ElderLadyPatient 复制件, 仅视觉), 碰撞由床盒子负责
+老人:
+  - visual=elder_sit   -> <include> models/elder_sit(复用医护 MaleVisitorSit, 去手机/灰发, 静态坐在沙发)
+  - visual=actor_walk  -> Gazebo 官方骨骼动画 <actor>(walk.dae), 按航点轨迹走动, 无碰撞体(保留支持)
+电视: <include> models/home_tv (65 英寸, 放在电视柜顶)
 
 家具外观(默认): tools/sculta_models.py 离线生成的精细网格 models/home_furniture/meshes/<家具>_<部件>.obj,
 每个部件(一种颜色)一个 <visual>, 网格坐标已含相对模型原点的位置, 所以 <visual> 不加 pose。
@@ -70,12 +71,21 @@ def actor(e: dict, check_skin: bool = True) -> str:
             f"<trajectory id='0' type='{a['animation']}'>{wps}</trajectory></script></actor>\n")
 
 
-def bed_patient(e: dict) -> str:
-    """卧床老人: 模型长轴在模型 x 方向, 按 BED_MODEL 的 yaw 转到与床盒子(长轴朝北)一致。"""
-    x, y, _ = e["pose"]
-    b = L.BED_MODEL
-    return (f"    <include><uri>model://{b['name']}</uri><name>elder_{e['id']}_bed</name>"
-            f"<pose>{x:.3f} {y:.3f} 0 0 0 {math.radians(b['yaw_deg']):.5f}</pose></include>\n")
+def elder_sit(e: dict) -> str:
+    """静态坐姿老人(复用医护 MaleVisitorSit, 去手机/灰发/蓝灰上衣): 模型默认面向 -Y, 加 yaw_offset 对齐逻辑朝向。"""
+    m = L.SIT_MODEL
+    x, y, yaw = e["pose"]
+    myaw = math.radians(yaw + e.get("model_yaw_offset_deg", 0.0))
+    return (f"    <include><uri>model://{m['name']}</uri><name>elder_{e['id']}</name>"
+            f"<pose>{x:.3f} {y:.3f} 0 0 0 {myaw:.5f}</pose></include>\n")
+
+
+def tv_model() -> str:
+    """65 英寸电视(放在电视柜顶上, 正面朝北 +Y 对沙发): 含底座/机身/亮屏风景画面。"""
+    t = L.TV_MODEL
+    x, y, z = t["pose"]
+    return (f"    <include><uri>model://{t['name']}</uri><name>living_tv</name>"
+            f"<pose>{x:.3f} {y:.3f} {z:.3f} 0 0 0</pose></include>\n")
 
 
 def box(x: float, y: float, z: float) -> str:
@@ -120,18 +130,17 @@ def build(plain: bool = False, check_assets: bool = True) -> str:
     for i, b in enumerate(L.obstacle_boxes()[:6]):
         parts.append(model(f"wall_{i}", (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, h / 2,
                            box(b[1] - b[0], b[3] - b[2], h), "0.92 0.90 0.86 1"))
-    bed_has_patient = any(e.get("visual") == "bed_patient" and e["on_furniture"] == "bed" for e in L.ELDERS)
     for f in L.FURNITURE:
         b = f["box"]
         geom = box(b[1] - b[0], b[3] - b[2], f["height"])
         if plain:
-            # 有卧床老人模型时, 床盒子只留碰撞(雷达/地图/物理一致), 显示交给模型
-            parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2, geom, f["color"],
-                               visual=not (f["id"] == "bed" and bed_has_patient)))
+            # 方块外观: 碰撞与视觉都是同尺寸盒子
+            parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2, geom, f["color"]))
         else:
-            # 精细外观: 碰撞原样, 视觉换成网格(床的显示同样交给 elder_bed 模型)
+            # 精细外观: 碰撞原样, 视觉换成 home_furniture 网格(含家用床)
             parts.append(model(f["id"], (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, f["height"] / 2, geom, f["color"],
                                visuals=[] if f["id"] in M.FURNITURE_WITHOUT_MESH else mesh_visuals(f["id"])))
+    parts.append(tv_model())
     parts += [movable(it) for it in L.ITEMS if it["enabled"]]
     px, py, pz = L.PILLBOX["pose"]
     parts.append(model("pillbox", px, py, pz, box(*L.PILLBOX["size"]), "0.1 0.4 0.9 1"))
@@ -140,8 +149,8 @@ def build(plain: bool = False, check_assets: bool = True) -> str:
         if visual == "actor_walk":
             parts.append(actor(e, check_assets))
             continue
-        if visual == "bed_patient":
-            parts.append(bed_patient(e))
+        if visual == "elder_sit":
+            parts.append(elder_sit(e))
             continue
         x, y, yaw = e["pose"]
         seated = e["on_furniture"] is not None
@@ -155,8 +164,8 @@ def build(plain: bool = False, check_assets: bool = True) -> str:
              "    <physics type='ode'><max_step_size>0.001</max_step_size><real_time_update_rate>1000</real_time_update_rate>"
              "<ode><solver><type>quick</type><iters>60</iters><sor>1.3</sor></solver></ode></physics>\n"
              "    <scene><ambient>0.7 0.7 0.7 1</ambient><shadows>false</shadows></scene>\n"
-             # 打开 GUI 时的初始机位: 从南侧上方俯瞰整套 7m×5m 户型(默认机位会贴在墙边什么也看不到)
-             "    <gui fullscreen='0'><camera name='user_camera'><pose>3.5 -2.0 4.2 0 0.72 1.5708</pose>"
+             # 打开 GUI 时的初始机位: 从南侧上方俯瞰整套 8.4m×6.0m 一室一厅
+             "    <gui fullscreen='0'><camera name='user_camera'><pose>4.20 -5.00 9.50 0 0.855 1.5708</pose>"
              "<view_controller>orbit</view_controller><projection_type>perspective</projection_type></camera></gui>\n"
              "    <light type='directional' name='sun'><pose>0 0 10 0 0 0</pose><diffuse>0.7 0.7 0.7 1</diffuse><specular>0 0 0 1</specular><direction>-0.2 0.2 -1</direction><cast_shadows>false</cast_shadows></light>\n"
              "    <model name='ground'><static>true</static><link name='l'><collision name='c'><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>"

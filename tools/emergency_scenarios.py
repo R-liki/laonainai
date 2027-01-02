@@ -171,21 +171,17 @@ def scenario_5_family(api: Api):
     record("5b", "家属标记已处理 → 呼叫 handled, 告警 handled", ok2, f"呼叫 {api.calls()[0]['status']}, 告警 {api.alert()['state']}")
 
 
-def scenario_6_two_elders(api: Api):
+def scenario_6_single_elder(api: Api):
     reset(api)
+    bad = api.call("sim/band", {"mode": "urgent", "device_id": "A02"})
     api.call("sim/band", {"mode": "mild", "device_id": "A01"})
-    api.call("sim/band", {"mode": "urgent", "device_id": "A02"})
-    api.until(lambda s: len(s["alerts"]) == 2, 20)
-    r1 = api.call("voice", {"text": "需要"})
-    r2 = api.call("voice", {"text": "不需要"})
-    a1 = api.alert("A01")["alertId"]
-    a2 = api.alert("A02")["alertId"]
-    r3 = api.call("health/respond", {"alert_id": a1, "answer": "decline_help", "source": "screen"})
-    r4 = api.call("health/respond", {"alert_id": a2, "answer": "need_help", "source": "page"})
+    s = api.until(lambda s: len(s["alerts"]) == 1, 20)
+    a1 = s["alerts"][0]
+    r = api.call("voice", {"text": "需要"})
     calls = api.calls()
-    ok = (not r1.get("ok") and not r2.get("ok") and r3.get("ok") and r4.get("ok") and len(calls) == 1 and calls[0]["elderId"] == "A02")
-    record("6", "两位老人同时告警: 语音不代答(ambiguous); 屏幕/页面按编号处理", ok,
-           f"语音 需要 ok={r1.get('ok')}({r1.get('code')}), 不需要 ok={r2.get('ok')}({r2.get('code')}); A01={api.alert('A01')['state']}, A02={api.alert('A02')['state']}, 呼叫 {len(calls)} 条({calls[0]['elderId'] if calls else '-'})")
+    ok = (not bad.get("ok") and a1["elderId"] == "A01" and r.get("ok") and len(calls) == 1 and calls[0]["elderId"] == "A01")
+    record("6", "唯一老人 A01: A02 被后端拒绝; 单条告警语音可直接回答并呼叫 A01", ok,
+           f"A02 拒绝 ok={bad.get('ok')}({bad.get('code')}); 告警编号 {a1['elderId']}, 语音 需要 ok={r.get('ok')}, 呼叫 {len(calls)} 条({calls[0]['elderId'] if calls else '-'})")
 
 
 def scenario_7_normal_24h(api: Api):
@@ -260,7 +256,7 @@ def main() -> int:
     scenario_3_silence(api)
     scenario_4_fine(api)
     scenario_5_family(api)
-    scenario_6_two_elders(api)
+    scenario_6_single_elder(api)
     scenario_7_normal_24h(api)
     scenario_8_no_duplicate_calls(api)
     api.call("reset", {"clock": "realtime"})

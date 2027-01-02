@@ -29,7 +29,7 @@ export function initialState(run: number, mode: "realtime" | "manual", wall: num
     schema: STATE_VERSION, run, clock: { mode, now: mode === "manual" ? MANUAL_EPOCH : wall, wall }, rng: 20270101 + (run - 1) * 7919,
     seq: { task: 0, alert: 0, notif: 0, action: 0, call: 0 }, rules: structuredClone(DEFAULT_RULES),
     robot: { x, y, yaw, arm: "safe", holding: null, tray: null, battery: 90, estop: false, lowBatteryNotified: false, screen: { title: "待命", lines: [], alertId: null }, light: "blue", action: null, navMode: "sim" },
-    bracelets: { A01: band("A01"), A02: band("A02") }, monitors: { A01: monitor("A01"), A02: monitor("A02") },
+    bracelets: { A01: band("A01") }, monitors: { A01: monitor("A01") },
     alerts: {}, emergencyCalls: {}, tasks: {}, activeTaskId: null,
     faults: { navFail: 0, detectFail: 0, graspFail: 0, arrivalErrorM: null, arrivalErrorDeg: null, arrivalErrorTimes: 0 },
     schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], deferredSchedules: [], escalatedMeds: [], person: null,

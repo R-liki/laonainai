@@ -18,7 +18,7 @@
 | M6 | 家属端 / 护理端网页 + 机器人屏幕 | ✅ `/family`、`/screen`（老人大屏）、`/login`、`/console`（6 页签）；Chromium 无头实测 8/8 与 14/14（含强制模式登录）；Firefox 版 `family_page_check.mjs` 在云端**未运行** |
 | M7 | 三幕联调 + 实测指标 + 答辩材料 | 🔶 指标采集脚本、答辩提纲、证据文件已就位；Gazebo 三幕 20 次连跑与真实语音时延**待测（云端无 Gazebo）** |
 
-基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（7×5 m 一室一厅、P0–P3 航点、Nav2、单臂 + 托盘 + 头部相机、可动老人 actor + 卧床老人模型、`elder_pose_sim` 真值位姿）。
+基线已具备：Next.js + PostgreSQL 确定性引擎（调度 / 健康状态机 / 服药 / 巡检 / 自带 IK）；ROS 2 Humble 侧 `home_care_bridge`（bridge / arm_server / ArUco item_detector）+ `home_care_gazebo`（8.4×6.0 m 一室一厅：客厅 5.4×6.0 m + 卧室 3.0×6.0 m、P0–P3 航点（P3 为卧室床边服药提醒位）、Nav2、单臂 + 固定托盘 + 头部相机、唯一老人 A01 李爷爷（坐客厅沙发看电视，复用医护官方 `MaleVisitorSit` 去手机并改灰发/衣色）、65 寸电视模型、普通家用床 1.5×2.0 m、`elder_pose_sim` 真值位姿）。
 
 **开工前请先读 [`docs/doc_issues.md`](docs/doc_issues.md)**：臂座高度、遥控器摆向和到位门限的核验结论都在里面，不要按直觉改。
 

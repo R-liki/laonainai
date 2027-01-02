@@ -17,7 +17,7 @@ ITEM_ALIASES = {"remote": "remote", "cup": "cup", "tissue_pack": "tissue_pack"} 
 LABEL_TO_ITEM = {**ITEM_LABELS, **ITEM_ALIASES}
 ITEM_IDS = ("remote", "cup", "tissue_pack")
 PERSON_LABELS = ("person", "人")  # COCO 类名 person 与中文标签
-DEVICE_IDS = ("A01", "A02")  # 与 home_care_band 一致: 后端只认这两个设备编号
+DEVICE_IDS = ("A01",)  # 与 home_care_band 一致: 唯一老人 A01
 
 
 @dataclass(frozen=True)

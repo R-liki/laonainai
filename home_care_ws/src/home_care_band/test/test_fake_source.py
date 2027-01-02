@@ -66,7 +66,7 @@ def test_set_profile_switches_and_rejects_unknown():
 
 
 def test_connect_disconnect_are_no_ops_on_link_only():
-    src = FakeBandSource("A02", "offline", seed=1)
+    src = FakeBandSource("A01", "offline", seed=1)
     asyncio.run(src.connect())
     assert src.sample(0).link_state == "offline"  # offline 剧本即使 connect 也离线
     src.set_profile("normal")
@@ -78,7 +78,7 @@ def test_connect_disconnect_are_no_ops_on_link_only():
 
 
 def test_run_loop_feeds_merger_until_stop():
-    src = FakeBandSource("A02", "urgent", rate_hz=200, seed=1)
+    src = FakeBandSource("A01", "urgent", rate_hz=200, seed=1)
 
     async def scenario():
         task = asyncio.create_task(src.run())
@@ -88,7 +88,7 @@ def test_run_loop_feeds_merger_until_stop():
                 await asyncio.sleep(0.005)
             assert src.count >= 20
             s = src.sample()
-            assert (s.device_id, s.link_state, s.wearing) == ("A02", "online", True) and 138 - HR_JITTER <= s.hr <= 138 + HR_JITTER
+            assert (s.device_id, s.link_state, s.wearing) == ("A01", "online", True) and 138 - HR_JITTER <= s.hr <= 138 + HR_JITTER
         finally:
             src.stop()  # 与 run() 同线程: 只置标志, 循环在下次醒来时退出
             await asyncio.wait_for(task, 2)

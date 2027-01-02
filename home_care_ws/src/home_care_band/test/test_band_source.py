@@ -102,10 +102,10 @@ def test_ingest_body_has_exactly_six_fields_and_no_ts():
 
 
 def test_offline_ingest_body_keeps_battery_and_clears_vitals():
-    m = SampleMerger("A02")
+    m = SampleMerger("A01")
     feed(m, 0, battery=6, wearing=False)
     m.link(False, 1)
-    assert m.sample(2).to_ingest_json() == {"device_id": "A02", "hr": None, "spo2": None, "battery": 6.0, "link_state": "offline", "wearing": True}
+    assert m.sample(2).to_ingest_json() == {"device_id": "A01", "hr": None, "spo2": None, "battery": 6.0, "link_state": "offline", "wearing": True}
 
 
 def test_ingest_body_battery_never_null():

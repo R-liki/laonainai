@@ -211,12 +211,12 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
   it("基线: 匿名 GET /api/state?show_names=1 显示称呼; 不加参数只显示编号; 播种进库的就是密文", async () => {
     const shown = await call("GET", "state?show_names=1");
     expect(shown.status).toBe(200);
-    expect(names(shown.body)).toEqual({ A01: "张奶奶", A02: "李爷爷" });
+    expect(names(shown.body)).toEqual({ A01: "李爷爷" });
     const plain = (await call("GET", "state")).body;
-    expect(JSON.stringify(plain)).not.toMatch(/张奶奶|李爷爷/);
-    expect(names(plain)).toEqual({ A01: null, A02: null });
+    expect(JSON.stringify(plain)).not.toMatch(/李爷爷/);
+    expect(names(plain)).toEqual({ A01: null });
     const all = await rows();
-    expect(all.map((r) => r.elder_id)).toEqual(["A01", "A02"]);
+    expect(all.map((r) => r.elder_id)).toEqual(["A01"]);
     for (const r of all) {
       expect(r.display_name.startsWith("v1:")).toBe(true);
       expect(r.family_contact?.startsWith("v1:")).toBe(true);
@@ -245,7 +245,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     const r = await call("PUT", "identity/A01", { elder_id: "A01", display_name: "王奶奶", family_contact: "女儿 138****0000(演示)" });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, message: expect.any(String), item: { elderId: "A01", displayName: "王奶奶", familyContact: "女儿 138****0000(演示)", legacy: false } });
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "李爷爷" });
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶" });
     const row = (await pg.query("select display_name, family_contact from identity.elder_identity where elder_id='A01'")).rows[0];
     for (const v of [row.display_name, row.family_contact]) {
       expect(v.startsWith("v1:")).toBe(true);
@@ -267,14 +267,13 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       ok: true, encrypted: true, keySource: "file",
       items: [
         { elderId: "A01", displayName: "王奶奶", familyContact: "女儿 138****0000(演示)", legacy: false },
-        { elderId: "A02", displayName: "李爷爷", familyContact: "子女端(演示)", legacy: false },
       ],
     });
   });
 
   it("输入校验: 路径编号与 elder_id 要一致; 编号 / 长度受限; 不合法时不写库; 省略或空 family_contact = 清空", async () => {
     for (const [path, body] of [
-      ["identity/A02", { elder_id: "A01", display_name: "甲" }], ["identity/A01", { elder_id: "A09", display_name: "甲" }], ["identity/A09", { elder_id: "A09", display_name: "甲" }],
+      ["identity/A02", { elder_id: "A02", display_name: "甲" }], ["identity/A01", { elder_id: "A09", display_name: "甲" }], ["identity/A09", { elder_id: "A09", display_name: "甲" }],
       ["identity/A01", { elder_id: "A01", display_name: "" }], ["identity/A01", { elder_id: "A01", display_name: "   " }], ["identity/A01", { elder_id: "A01", display_name: "长".repeat(21) }],
       ["identity/A01", { elder_id: "A01", display_name: "甲", family_contact: "长".repeat(41) }], ["identity/A01", { elder_id: "A01", display_name: "甲", extra: 1 }], ["identity/A01", { elder_id: "A01" }],
     ] as const) {
@@ -290,13 +289,12 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     expect((await call("PUT", "identity/A01", { elder_id: "A01", display_name: "王奶奶", family_contact: "" })).body.item.familyContact).toBeNull();
     expect((await rows()).find((x) => x.elder_id === "A01")!.family_contact).toBeNull();
     // DELETE 不带请求体也能用; 删掉后只显示编号, 再删 404
-    expect((await call("DELETE", "identity/A02")).body).toMatchObject({ ok: true });
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: null });
-    expect((await call("DELETE", "identity/A02")).status).toBe(404);
-    expect((await pg.query("select payload from events where type = 'identity_deleted' order by id desc limit 1")).rows[0].payload).toEqual({ elderId: "A02" });
-    // 恢复两行
+    expect((await call("DELETE", "identity/A01")).body).toMatchObject({ ok: true });
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: null });
+    expect((await call("DELETE", "identity/A01")).status).toBe(404);
+    expect((await pg.query("select payload from events where type = 'identity_deleted' order by id desc limit 1")).rows[0].payload).toEqual({ elderId: "A01" });
+    // 恢复这一行
     await call("PUT", "identity/A01", { elder_id: "A01", display_name: "王奶奶", family_contact: "女儿 138****0000(演示)" });
-    await call("PUT", "identity/A02", { elder_id: "A02", display_name: "李爷爷", family_contact: "子女端(演示)" });
   });
 
   it("GET /api/privacy: notice 补了两句; 带 identity_encrypted / identity_key_source / roles_enforced=false", async () => {
@@ -317,32 +315,32 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     for (const text of [bytes.toString("base64"), bytes.toString("hex")]) {
       vi.stubEnv("HOME_CARE_IDENTITY_KEY", text);
       expect(identity.identityKeySource()).toBe("env");
-      expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "李爷爷" });
+      expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶" });
       expect((await call("GET", "identity")).body.keySource).toBe("env");
       expect((await call("GET", "privacy")).body.identity_key_source).toBe("env");
     }
   });
 
   it("旧版明文行(老库): 当明文照常可读; ensureIdentityEncrypted() 加密回写后接口仍显示原称呼; 幂等", async () => {
-    await pg.query("insert into identity.elder_identity (elder_id, display_name, family_contact) values ('A02','旧明文',null) on conflict (elder_id) do update set display_name = excluded.display_name, family_contact = excluded.family_contact");
-    expect(names((await call("GET", "state?show_names=1")).body)).toMatchObject({ A02: "旧明文" }); // 老库不迁移也能用
+    await pg.query("insert into identity.elder_identity (elder_id, display_name, family_contact) values ('A01','旧明文',null) on conflict (elder_id) do update set display_name = excluded.display_name, family_contact = excluded.family_contact");
+    expect(names((await call("GET", "state?show_names=1")).body)).toMatchObject({ A01: "旧明文" }); // 老库不迁移也能用
     const mixed = (await call("GET", "identity")).body;
     expect(mixed).toMatchObject({ encrypted: false });
-    expect(mixed.items).toContainEqual({ elderId: "A02", displayName: "旧明文", familyContact: null, legacy: true });
+    expect(mixed.items).toContainEqual({ elderId: "A01", displayName: "旧明文", familyContact: null, legacy: true });
     expect((await call("GET", "privacy")).body.identity_encrypted).toBe(false);
     await identity.ensureIdentityEncrypted(true);
-    const a02 = (await rows()).find((r) => r.elder_id === "A02")!;
-    expect(a02.display_name.startsWith("v1:")).toBe(true);
-    expect(a02.family_contact).toBeNull();
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "旧明文" });
+    const a01 = (await rows()).find((r) => r.elder_id === "A01")!;
+    expect(a01.display_name.startsWith("v1:")).toBe(true);
+    expect(a01.family_contact).toBeNull();
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "旧明文" });
     const migrated = (await call("GET", "identity")).body;
     expect(migrated).toMatchObject({ encrypted: true });
-    expect(migrated.items).toContainEqual({ elderId: "A02", displayName: "旧明文", familyContact: null, legacy: false });
+    expect(migrated.items).toContainEqual({ elderId: "A01", displayName: "旧明文", familyContact: null, legacy: false });
     await identity.ensureIdentityEncrypted(true);
-    expect((await rows()).find((r) => r.elder_id === "A02")!.display_name).toBe(a02.display_name); // 已加密的不会被重新加密
+    expect((await rows()).find((r) => r.elder_id === "A01")!.display_name).toBe(a01.display_name); // 已加密的不会被重新加密
     // 老库重启(withEngine / resetAll 里自动跑一次)后: reset 补缺不覆盖, 仍是加密后的称呼
     expect((await call("POST", "reset", {})).body.ok).toBe(true);
-    expect((await rows()).find((r) => r.elder_id === "A02")!.display_name).toBe(a02.display_name);
+    expect((await rows()).find((r) => r.elder_id === "A01")!.display_name).toBe(a01.display_name);
   });
 
   it("换了密钥: 解不开的行只显示编号, 接口不 500, 不会用新密钥再加密一遍; 只提示一次; 换回去即恢复", async () => {
@@ -354,9 +352,9 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       for (let i = 0; i < 2; i++) {
         const r = await call("GET", "state?show_names=1");
         expect(r.status).toBe(200);
-        expect(r.body.elders.map((e: Json) => e.elderId)).toEqual(["A01", "A02"]);
+        expect(r.body.elders.map((e: Json) => e.elderId)).toEqual(["A01"]);
         expect(r.body.elders.every((e: Json) => !("name" in e))).toBe(true);
-        expect(JSON.stringify(r.body)).not.toMatch(/王奶奶|旧明文|张奶奶/);
+        expect(JSON.stringify(r.body)).not.toMatch(/王奶奶|旧明文|李爷爷/);
       }
       expect((await call("POST", "reset", {})).status).toBe(200); // 引擎不受影响
       expect(await rows()).toEqual(before); // 密文原样保留, 没有被"重新加密"
@@ -364,7 +362,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       const listed = await call("GET", "identity");
       expect(listed.status).toBe(200);
       expect(listed.body).toMatchObject({ ok: true, encrypted: true, keySource: "file" });
-      expect(listed.body.items.map((i: Json) => [i.elderId, i.displayName, i.familyContact, i.legacy])).toEqual([["A01", null, null, false], ["A02", null, null, false]]);
+      expect(listed.body.items.map((i: Json) => [i.elderId, i.displayName, i.familyContact, i.legacy])).toEqual([["A01", null, null, false]]);
       expect(warn.mock.calls.filter((c) => String(c[0]).includes("无法解密"))).toHaveLength(1);
       expect(String(warn.mock.calls[0][0])).toMatch(/A01/);
       expect(String(warn.mock.calls.map((c) => c.join(" ")).join())).not.toMatch(/王奶奶|旧明文|女儿/);
@@ -372,7 +370,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       warn.mockRestore();
       resetEnv();
     }
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "旧明文" });
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "旧明文" });
   });
 
   it("HOME_CARE_IDENTITY_KEY 不合法: 读接口降级为只显示编号(不 500, 引擎照常), 写接口给出原因; 不改库", async () => {
@@ -383,7 +381,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       expect(identity.identityKeySource()).toBe("env");
       const s = await call("GET", "state?show_names=1");
       expect(s.status).toBe(200);
-      expect(names(s.body)).toEqual({ A01: null, A02: null });
+      expect(names(s.body)).toEqual({ A01: null });
       expect((await call("GET", "state")).status).toBe(200);
       expect((await call("GET", "whoami")).status).toBe(200);
       await expect(identity.identityItems()).rejects.toThrow(/HOME_CARE_IDENTITY_KEY/);
@@ -399,7 +397,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       warn.mockRestore();
       resetEnv();
     }
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "旧明文" });
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "旧明文" });
   });
 
   it("密钥文件损坏(放了很久仍不是 32 字节): 不干等, 读接口降级、写接口明确报错、引擎不受影响", async () => {
@@ -414,7 +412,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
       await expect(identity.identityItems()).rejects.toThrow(/不是 32 字节密钥/);
       expect(Date.now() - t0).toBeLessThan(400);
       expect((await call("GET", "state")).status).toBe(200);
-      expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: null, A02: null });
+      expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: null });
       const r = await call("PUT", "identity/A01", { elder_id: "A01", display_name: "改不了" });
       expect(r).toMatchObject({ status: 500, body: { ok: false, code: "identity_key_unavailable" } });
       expect(r.body.message).toContain(bad);
@@ -437,16 +435,15 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     // 库里的行是用旧密钥加密的, 新密钥解不开 → 只显示编号(不 500); 管理员重新填写即恢复
     const shown = await call("GET", "state?show_names=1");
     expect(shown.status).toBe(200);
-    expect(names(shown.body)).toEqual({ A01: null, A02: null });
+    expect(names(shown.body)).toEqual({ A01: null });
     expect(before.length).toBeGreaterThan(0); // 不改库
     const put = await call("PUT", "identity/A01", { elder_id: "A01", display_name: "重建后的称呼" });
     expect(put.status).toBe(200);
     expect(names((await call("GET", "state?show_names=1")).body).A01).toBe("重建后的称呼");
-    // 收尾: 后面的用例按仓库默认称呼断言 —— 改回 A01, 删掉解不开的 A02 让 reset 补种
+    // 收尾: 后面的用例按当前称呼断言
     expect((await call("PUT", "identity/A01", { elder_id: "A01", display_name: "王奶奶" })).status).toBe(200);
-    expect((await call("DELETE", "identity/A02")).status).toBe(200);
     expect((await call("POST", "reset", {})).body.ok).toBe(true);
-    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶", A02: "李爷爷" });
+    expect(names((await call("GET", "state?show_names=1")).body)).toEqual({ A01: "王奶奶" });
   });
 
   it("读到刚建的半截密钥文件(别的进程正在写)会短暂重试, 写完即可用", async () => {
@@ -455,7 +452,7 @@ describe.skipIf(!TEST_URL)("演示模式(未配置任何令牌): 与改动前完
     vi.stubEnv("HOME_CARE_IDENTITY_KEY_FILE", half);
     setTimeout(() => void writeFile(half, randomBytes(32)), 150);
     const items = await identity.identityItems(); // 密钥一直不可用会抛错; 这里等到了写完
-    expect(items.map((i) => i.displayName)).toEqual([null, null]); // 新密钥解不开旧密文, 但不是报错
+    expect(items.map((i) => i.displayName)).toEqual([null]); // 新密钥解不开旧密文, 但不是报错
     expect(await readFile(half)).toHaveLength(32);
   });
 
@@ -623,7 +620,7 @@ describe.skipIf(!TEST_URL)("强制模式(配置了 family / caregiver / admin �
       const r = await call("GET", p, undefined, F);
       expect(r.status, p).toBe(p === "alert-history-not-exist" ? 404 : 200); // 已登录: 不存在的路径是 404 而不是 401
     }
-    for (const [m, p, b] of [["GET", "vitals"], ["GET", "events?limit=5"], ["GET", "export/notifications.jsonl"], ["GET", "export/patrol.jsonl"], ["POST", "sim/band", { mode: "mild", device_id: "A01" }], ["POST", "sim/step", { seconds: 1 }], ["POST", "sim/fault", {}], ["POST", "reset", {}], ["GET", "identity"], ["PUT", "identity/A01", { elder_id: "A01", display_name: "家属改的" }], ["DELETE", "identity/A02"], ["POST", "llm/mock", {}], ["POST", "llm", { mode: "mock" }], ["PATCH", "config", { helpMaxReasks: 2 }], ["POST", "config/reset", {}], ["POST", "robot/mode", { mode: "sim" }], ["PUT", "med/schedules", { id: "fam", elder_id: "A01", time: "10:00", med_name: "家属加的", slot: "1", color: "蓝", waypoint_id: "P2", enabled: true }]] as const) {
+    for (const [m, p, b] of [["GET", "vitals"], ["GET", "events?limit=5"], ["GET", "export/notifications.jsonl"], ["GET", "export/patrol.jsonl"], ["POST", "sim/band", { mode: "mild", device_id: "A01" }], ["POST", "sim/step", { seconds: 1 }], ["POST", "sim/fault", {}], ["POST", "reset", {}], ["GET", "identity"], ["PUT", "identity/A01", { elder_id: "A01", display_name: "家属改的" }], ["DELETE", "identity/A01"], ["POST", "llm/mock", {}], ["POST", "llm", { mode: "mock" }], ["PATCH", "config", { helpMaxReasks: 2 }], ["POST", "config/reset", {}], ["POST", "robot/mode", { mode: "sim" }], ["PUT", "med/schedules", { id: "fam", elder_id: "A01", time: "10:00", med_name: "家属加的", slot: "1", color: "蓝", waypoint_id: "P2", enabled: true }]] as const) {
       const r = await call(m, p, b, F);
       expect([m, p, r.status, r.body.code], `${m} ${p}`).toEqual([m, p, 403, "forbidden"]);
       expect(r.body.message).toContain("家属");
@@ -810,10 +807,10 @@ describe.skipIf(!TEST_URL)("强制模式(配置了 family / caregiver / admin �
     expect(listed).toMatchObject({ status: 200, body: { ok: true, encrypted: true, keySource: "file" } });
     expect(listed.body.items.find((i: Json) => i.elderId === "A01").familyContact).toBe("女儿 138****0000(演示)");
     expect((await call("GET", "state?show_names=1", undefined, C)).body).not.toContain("女儿"); // 护理令牌拿不到联系方式
-    expect((await call("DELETE", "identity/A02", undefined, A)).body).toMatchObject({ ok: true });
-    expect(names((await call("GET", "state?show_names=1", undefined, A)).body)).toEqual({ A01: "管理员改的称呼", A02: null });
-    expect((await call("POST", "reset", {}, A)).body.ok).toBe(true); // reset 补缺: 演示映射 A02 回来, 管理员改过的 A01 不被覆盖
-    expect(names((await call("GET", "state?show_names=1", undefined, A)).body)).toEqual({ A01: "管理员改的称呼", A02: "李爷爷" });
+    expect((await call("DELETE", "identity/A01", undefined, A)).body).toMatchObject({ ok: true });
+    expect(names((await call("GET", "state?show_names=1", undefined, A)).body)).toEqual({ A01: null });
+    expect((await call("POST", "reset", {}, A)).body.ok).toBe(true); // reset 补缺: 演示映射 A01 回来
+    expect(names((await call("GET", "state?show_names=1", undefined, A)).body)).toEqual({ A01: "李爷爷" });
     for (const [m, p, b] of [["POST", "llm/mock", {}], ["POST", "llm", { mode: "off" }], ["PATCH", "config", { helpMaxReasks: 2 }], ["POST", "config/reset", {}], ["POST", "robot/mode", { mode: "sim" }], ["GET", "vitals", undefined], ["GET", "export/patrol.jsonl", undefined], ["POST", "sim/step", { seconds: 1 }]] as const) {
       const r = await call(m, p, b, A);
       expect(r.status, `${m} ${p}`).toBe(m === "POST" && p === "sim/step" ? 409 : 200); // 手动时钟没开 → 业务上 409, 不是鉴权问题

@@ -152,18 +152,18 @@ describe("健康告警", () => {
     expect(emergencyNotes(e)).toHaveLength(1);
   });
 
-  it("H7 两位老人告警互不覆盖; 语音无法区分时不代为确认", () => {
+  it("H7 唯一老人 A01: 持续异常升级覆盖同一条告警, 不重复建两条; 语音可直接确认", () => {
     const e = make();
     setBand(e, "mild", "A01");
-    setBand(e, "urgent", "A02");
     run(e, 8);
-    expect(alerts(e).map((a) => a.elderId).sort()).toEqual(["A01", "A02"]);
-    expect(e.openTasks("emergency")).toHaveLength(2);
-    expect(handleVoice(e, "我没事")).toMatchObject({ ok: false, code: "ambiguous" });
-    ackAlert(e, alerts(e).find((a) => a.elderId === "A01")!.id, "screen");
-    expect(alerts(e).find((a) => a.elderId === "A02")!.state).toBe("pending_confirm");
-    run(e, 2);
+    expect(alerts(e)).toHaveLength(1);
+    setBand(e, "urgent", "A01");
+    run(e, 8);
+    expect(alerts(e)).toHaveLength(1);
+    expect(alerts(e)[0]).toMatchObject({ elderId: "A01", severity: "urgent", state: "pending_confirm" });
     expect(e.openTasks("emergency")).toHaveLength(1);
+    expect(handleVoice(e, "我没事")).toMatchObject({ ok: true });
+    expect(alerts(e)[0].state).toBe("confirmed");
   });
 
   it("说“不舒服”立即升级, 不等 15s", () => {
@@ -192,7 +192,7 @@ describe("健康告警", () => {
 
 describe("吃药提醒", () => {
   const toWaiting = (e: Engine) => {
-    expect(triggerMed(e, "A02").ok).toBe(true);
+    expect(triggerMed(e, "A01").ok).toBe(true);
     expect(until(e, () => phase(e, "med_remind") === "waiting")).toBe(true);
     const p3 = waypoint("P3").pose;
     expect(Math.hypot(e.s.robot.x - p3[0], e.s.robot.y - p3[1])).toBeLessThan(0.05);
@@ -235,7 +235,7 @@ describe("吃药提醒", () => {
     for (const b of Object.values(e.s.bracelets)) b.lastSampleAt = 0;
     run(e, 15);
     expect(e.openTasks("med_remind")).toHaveLength(1);
-    expect(triggerMed(e, "A02").ok).toBe(false);
+    expect(triggerMed(e, "A01").ok).toBe(false);
     ackMed(e, null, "taken", "page");
     run(e, 120);
     expect(e.openTasks("med_remind")).toHaveLength(0);
@@ -460,7 +460,7 @@ describe("巡检 / 调度 / 安全", () => {
     handleVoice(e, "帮我拿遥控器");
     e.schedule();
     expect(e.activeTask()!.kind).toBe("fetch");
-    triggerMed(e, "A02");
+    triggerMed(e, "A01");
     e.schedule();
     expect(e.activeTask()!.kind).toBe("med_remind");
     handleVoice(e, "呼叫帮助");
@@ -480,7 +480,7 @@ describe("巡检 / 调度 / 安全", () => {
 
   it("语音“取消”不能取消吃药提醒", () => {
     const e = make();
-    triggerMed(e, "A02");
+    triggerMed(e, "A01");
     run(e, 2);
     expect(handleVoice(e, "取消")).toMatchObject({ ok: false });
     expect(task(e, "med_remind")).toBeDefined();
@@ -616,7 +616,7 @@ describe("审查回归(第 3 轮)", () => {
     ackAlert(e, alerts(e)[0].id, "caregiver");
     setBand(e, "normal", "A01");
     run(e, 10);
-    triggerMed(e, "A02");
+    triggerMed(e, "A01");
     until(e, () => phase(e, "med_remind") === "waiting");
     heard(); // 服药提醒
   });
@@ -771,22 +771,19 @@ describe("紧急联系先问老人 (docs/项目计划.md §4)", () => {
     assertSaysSafe(f);
   });
 
-  it("E6 两位老人同时告警: 语音无法区分时不代为回答; 屏幕/页面按编号分别处理", () => {
+  it("E6 唯一老人 A01 告警: 语音可直接回答“需要”, 呼叫记录归属 A01", () => {
     const e = make();
     setBand(e, "mild", "A01");
-    setBand(e, "urgent", "A02");
     run(e, 8);
-    expect(alerts(e)).toHaveLength(2);
-    expect(handleVoice(e, "需要")).toMatchObject({ ok: false, code: "ambiguous" });
-    expect(handleVoice(e, "不需要")).toMatchObject({ ok: false, code: "ambiguous" });
-    expect(calls(e)).toHaveLength(0);
-    const a1 = alerts(e).find((a) => a.elderId === "A01")!;
-    const a2 = alerts(e).find((a) => a.elderId === "A02")!;
-    expect(respondHealth(e, a1.id, "decline_help", "screen")).toMatchObject({ ok: true, state: "declined" });
-    expect(respondHealth(e, a2.id, "need_help", "page")).toMatchObject({ ok: true, state: "escalated" });
-    expect(alerts(e).find((a) => a.id === a1.id)!.state).toBe("declined");
+    expect(alerts(e)).toHaveLength(1);
+    expect(handleVoice(e, "需要")).toMatchObject({ ok: true });
     expect(calls(e)).toHaveLength(1);
-    expect(calls(e)[0]).toMatchObject({ elderId: "A02", trigger: "accepted" });
+    expect(calls(e)[0]).toMatchObject({ elderId: "A01", trigger: "accepted" });
+    const f = make();
+    setBand(f, "mild", "A01");
+    run(f, 8);
+    expect(respondHealth(f, alerts(f)[0].id, "decline_help", "screen")).toMatchObject({ ok: true, state: "declined" });
+    expect(calls(f)).toHaveLength(0);
   });
 
   it("E7 正常数据 24 h 模拟: 0 告警 0 呼叫 0 紧急通知", () => {
@@ -827,10 +824,8 @@ describe("紧急联系先问老人 (docs/项目计划.md §4)", () => {
   it("所有播报都不会被解析成关键指令(回声防线)", () => {
     const e = make();
     raise(e, "A01");
-    setBand(e, "urgent", "A02");
-    run(e, 8);
+    run(e, 30);
     respondHealth(e, alerts(e)[0].id, "need_help", "screen");
-    respondHealth(e, alerts(e).find((a) => a.elderId === "A02")!.id, "decline_help", "screen");
     run(e, 300);
     resolveEmergencyCall(e, calls(e)[0].id, "cancel", "family");
     handleVoice(e, "呼叫帮助");
@@ -987,7 +982,7 @@ describe("普通意图口语补充(规则解析, 不依赖 LLM)", () => {
 
   it("推迟吃药口语“过一会儿”: 有待确认提醒时等一等, 没有时 404; “过一会儿你帮我拿…”仍是取物", () => {
     const e = make();
-    expect(triggerMed(e, "A02").ok).toBe(true);
+    expect(triggerMed(e, "A01").ok).toBe(true);
     expect(until(e, () => phase(e, "med_remind") === "waiting")).toBe(true);
     expect(handleVoice(e, "过一会儿再吃")).toMatchObject({ ok: true, intent: "med_not_yet", message: "好嘞, 您慢慢来, 我等您。" });
     const f = make();
@@ -1103,11 +1098,11 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
     e.s.clock.now = Date.parse("2027-01-06T07:59:50+08:00");
     for (const b of Object.values(e.s.bracelets)) b.lastSampleAt = 0;
     // 挡路的是另一剂药(R5: 以前这里不带 schedule_id 手动触发, 选中的恰好就是 08:00 这条本身 —— 同一剂已在提醒不排队, 见 R5 用例)
-    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a02-0800")!, id: "med-a02-0700", time: "07:00" });
-    expect(triggerMed(e, "A02", "med-a02-0700").ok).toBe(true);
+    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a01-0800")!, id: "med-a01-0700", time: "07:00" });
+    expect(triggerMed(e, "A01", "med-a01-0700").ok).toBe(true);
     run(e, 15); // 跨过 08:00
     expect(e.openTasks("med_remind")).toHaveLength(1);
-    const key = "2027-01-06:med-a02-0800";
+    const key = "2027-01-06:med-a01-0800";
     expect(e.s.firedSchedules).not.toContain(key);
     expect(e.s.deferredSchedules.map((d) => d.key)).toEqual([key]);
     expect(notes(e).map((n) => n.kind)).toContain("med_deferred");
@@ -1117,7 +1112,7 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
     expect(ackMed(e, null, "taken", "caregiver").ok).toBe(true);
     run(e, 1);
     expect(e.openTasks("med_remind")).toHaveLength(1); // 补发的那一条
-    expect(e.openTasks("med_remind")[0].data).toMatchObject({ scheduleId: "med-a02-0800", trigger: "schedule_deferred" });
+    expect(e.openTasks("med_remind")[0].data).toMatchObject({ scheduleId: "med-a01-0800", trigger: "schedule_deferred" });
     expect(["queued", "running"]).toContain(task(e, "med_remind")!.status);
     expect(e.s.firedSchedules).toContain(key);
     expect(e.s.deferredSchedules).toEqual([]);
@@ -1128,13 +1123,13 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
     const e = make();
     e.s.clock.now = Date.parse("2027-01-06T07:59:50+08:00");
     for (const b of Object.values(e.s.bracelets)) b.lastSampleAt = 0;
-    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a02-0800")!, id: "med-a02-0700", time: "07:00" }); // 另一剂药挡路(同上)
-    triggerMed(e, "A02", "med-a02-0700");
+    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a01-0800")!, id: "med-a01-0700", time: "07:00" }); // 另一剂药挡路(同上)
+    triggerMed(e, "A01", "med-a01-0700");
     run(e, 15);
     e.s.deferredSchedules[0].since = e.now - 61 * 60_000;
     run(e, 2);
     expect(e.s.deferredSchedules).toEqual([]);
-    expect(e.s.firedSchedules).toContain("2027-01-06:med-a02-0800"); // 放弃后记为已处理, 不会被再次排队
+    expect(e.s.firedSchedules).toContain("2027-01-06:med-a01-0800"); // 放弃后记为已处理, 不会被再次排队
     expect(e.openTasks("med_remind")).toHaveLength(1);
     expect(notes(e).at(-1)!.kind).toBe("med_deferred_dropped");
     run(e, 3);
@@ -1142,11 +1137,11 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
     const f = make();
     f.s.clock.now = Date.parse("2027-01-06T07:59:50+08:00");
     for (const b of Object.values(f.s.bracelets)) b.lastSampleAt = 0;
-    f.s.schedules.push({ ...f.s.schedules.find((x) => x.id === "med-a02-0800")!, id: "med-a02-0700", time: "07:00" });
-    triggerMed(f, "A02", "med-a02-0700");
+    f.s.schedules.push({ ...f.s.schedules.find((x) => x.id === "med-a01-0800")!, id: "med-a01-0700", time: "07:00" });
+    triggerMed(f, "A01", "med-a01-0700");
     run(f, 15);
     expect(f.s.deferredSchedules).toHaveLength(1);
-    f.s.schedules.find((s) => s.id === "med-a02-0800")!.enabled = false;
+    f.s.schedules.find((s) => s.id === "med-a01-0800")!.enabled = false;
     run(f, 2);
     expect(f.s.deferredSchedules).toEqual([]);
     expect(notes(f).at(-1)!.kind).toBe("med_deferred_removed");
@@ -1154,7 +1149,7 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
 
   it("F4 途中说'我吃了'不算确认(提醒还没送到), 到老人身边提醒后再说才算; 护理端手动记录不受限", () => {
     const e = make();
-    expect(triggerMed(e, "A02").ok).toBe(true);
+    expect(triggerMed(e, "A01").ok).toBe(true);
     expect(phase(e, "med_remind")).toBe("queued"); // 还没出发: 提醒远未送到
     expect(handleVoice(e, "我吃了")).toMatchObject({ ok: false, code: "conflict" });
     expect(phase(e, "med_remind")).toBe("queued");
@@ -1165,7 +1160,7 @@ describe("审查回归(第 10 轮 · 本机 VM 实测 F2–F5)", () => {
     expect(ackMed(e, null, "taken", "caregiver").ok).toBe(true); // 护理端在控制台手动记"已吃": 任何时候都可以
     expect(medState(e)).toBe("confirmed");
     const f = make();
-    triggerMed(f, "A02");
+    triggerMed(f, "A01");
     until(f, () => phase(f, "med_remind") === "waiting");
     expect(handleVoice(f, "我吃了")).toMatchObject({ ok: true });
     expect(medState(f)).toBe("confirmed");
@@ -1256,17 +1251,17 @@ describe("审查回归(R5 交叉审查 · 语音路径与呼叫帮助收尾)", (
     setRules(e, { medAckTimeoutS: 480 }); // 第一条提醒 8 分钟内不会自己结束
     e.s.clock.now = Date.parse("2027-01-06T07:59:50+08:00");
     for (const b of Object.values(e.s.bracelets)) b.lastSampleAt = 0;
-    triggerMed(e, "A02", "med-a02-0800"); // 07:59:50 手动触发 08:00 的计划
+    triggerMed(e, "A01", "med-a01-0800"); // 07:59:50 手动触发 08:00 的计划
     run(e, 15); // 跨过 08:00: 同一计划到点
     expect(e.s.deferredSchedules).toEqual([]); // 修前: 排队
-    expect(e.s.firedSchedules).toContain("2027-01-06:med-a02-0800");
+    expect(e.s.firedSchedules).toContain("2027-01-06:med-a01-0800");
     expect(notes(e).some((n) => n.kind === "med_deferred")).toBe(false);
     // 另一种: 另一剂药(08:05)在排队时, 手动把它触发成功(手动时钟下队列还没来得及补发)
-    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a02-0800")!, id: "med-a02-0805", time: "08:05" });
+    e.s.schedules.push({ ...e.s.schedules.find((x) => x.id === "med-a01-0800")!, id: "med-a01-0805", time: "08:05" });
     run(e, 305); // 跨过 08:05: 08:00 的提醒仍未结束 → 08:05 排队
-    expect(e.s.deferredSchedules.map((d) => d.key)).toEqual([expect.stringContaining(":med-a02-0805")]);
+    expect(e.s.deferredSchedules.map((d) => d.key)).toEqual([expect.stringContaining(":med-a01-0805")]);
     ackMed(e, null, "taken", "caregiver"); // 08:00 结束(手动时钟: 还没 step, 队列尚未补发)
-    expect(triggerMed(e, "A02", "med-a02-0805").ok).toBe(true); // 手动触发成功
+    expect(triggerMed(e, "A01", "med-a01-0805").ok).toBe(true); // 手动触发成功
     expect(e.s.deferredSchedules).toEqual([]); // 修前: 仍在队列里
     run(e, 1);
     ackMed(e, null, "taken", "caregiver"); // 手动的那条结束

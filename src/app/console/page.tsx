@@ -17,7 +17,7 @@ import { BTN, ELDERS, LIST, ROLE_TEXT, STATE_PATH, TABS, TAB_PATHS, VITALS, Cons
 import type { ListPath, Slot, StateView, TabId, VitalsResp, Whoami } from "./shared";
 import { Tasks, type TasksResp } from "./tasks";
 
-const FAST_ALL = [STATE_PATH, VITALS.A01, VITALS.A02] as const;
+const FAST_ALL = [STATE_PATH, VITALS.A01] as const;
 const FAST_STATE = [STATE_PATH] as const;
 const WHO_OPTS = { intervalMs: 10_000, sse: false } as const;
 const LIST_OPTS = { intervalMs: 5000, sse: false } as const;
@@ -79,7 +79,7 @@ export default function ConsolePage() {
     if (!rawAllowed) return { item: null, note: { kind: "blocked", text: "当前角色不可见" } };
     return slot<VitalsResp>(live.data[VITALS[id]], live.error, VITALS[id]);
   };
-  const vitals: Record<string, Slot<VitalsResp> | undefined> = { A01: vitalsOf("A01"), A02: vitalsOf("A02") };
+  const vitals: Record<string, Slot<VitalsResp> | undefined> = { A01: vitalsOf("A01") };
   const slotOf = <T,>(path: ListPath): Slot<T> => slot<T>(lists.data[path], lists.error, path);
   const roleText = me ? label(ROLE_TEXT, me.role) : "未知";
   const whoProblem = who.error ? who.error.message ?? "没有收到有效回复" : null;

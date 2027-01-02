@@ -1,4 +1,4 @@
-# 基于 nav2_bringup(humble) 默认参数, 按 7x5 m 小空间和本机器人重调; footprint 行由 tools/export_layout.py 写入。
+# 基于 nav2_bringup(humble) 默认参数, 按 8.4x6.0 m 居家户型和本机器人重调; footprint 行由 tools/export_layout.py 写入。
 amcl:
   ros__parameters:
     set_initial_pose: true

@@ -24,9 +24,9 @@ post voice '{"text":"拿到了"}'
 
 ## 第二幕 · 吃药提醒
 ```bash
-post med/trigger '{"elder_id":"A02"}'    # 到 P3 后播报
+post med/trigger '{"elder_id":"A01"}'    # 到 P3 后播报
 post voice '{"text":"我吃了"}'           # 确认分支
-post med/trigger '{"elder_id":"A02"}'    # 再来一次:不回答,15 s 再提醒,30 s 通知
+post med/trigger '{"elder_id":"A01"}'    # 再来一次:不回答,15 s 再提醒,30 s 通知
 curl -s $B/api/notifications
 ```
 口播:"只提醒、确认、通知,不判断剂量,不发药。"

@@ -3,7 +3,7 @@
 //   文件不存在时独占创建(wx, 0o600), 多进程同时首次启动也只有一个生成、其余读现成的。
 // - 读: 解不开(换了密钥 / 被改动)→ 该行视为"称呼不可用"(null), 只提示一次, 不影响其它接口; 旧版明文原样返回。
 // - 惰性迁移: ensureIdentityEncrypted() 把老库里的明文加密回写(幂等, 进程内成功一次后不再查库)。
-// - 业务表 / 事件 / 日志里只出现编号(A01/A02); identity_changed / identity_deleted 事件只带 elderId。
+// - 业务表 / 事件 / 日志里只出现编号(A01); identity_changed / identity_deleted 事件只带 elderId。
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";

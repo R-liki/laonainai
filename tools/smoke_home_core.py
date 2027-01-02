@@ -87,7 +87,7 @@ def one_round(api: Api, i: int) -> dict:
     api.call("voice", {"text": "拿到了"})
     api.until(idle)
     # 第二幕
-    api.call("med/trigger", {"elder_id": "A02"})
+    api.call("med/trigger", {"elder_id": "A01"})
     api.until(lambda s: phase(s, "med_remind") == "waiting")
     if i % 2 == 0:
         api.call("voice", {"text": "我吃了"})
@@ -99,7 +99,7 @@ def one_round(api: Api, i: int) -> dict:
     expect(got == want, f"服药记录 {got} != {want}")
     api.until(idle)
     # 第三幕: 紧急 + 不回答 —— 先问(15 s) → 拨号倒计时(10 s) → 通知家属 + 拨 120
-    api.call("sim/band", {"mode": "urgent", "device_id": "A02"})
+    api.call("sim/band", {"mode": "urgent", "device_id": "A01"})
     s = api.until(lambda s: s["alerts"], 30)
     expect(s["alerts"][0]["state"] == "pending_confirm", "告警应先询问老人")
     api.step(12)
@@ -113,7 +113,7 @@ def one_round(api: Api, i: int) -> dict:
     expect(len(emergencies) == 1, f"紧急通知 {len(emergencies)} 条")
     calls = api.call("emergency")["items"]
     expect(len(calls) == 1 and calls[0]["trigger"] == "silent" and "120" in calls[0]["channels"], "沉默超时应记录一条含 120 的紧急呼叫")
-    api.call("sim/band", {"mode": "recover", "device_id": "A02"})
+    api.call("sim/band", {"mode": "recover", "device_id": "A01"})
     api.call("health/ack", {"alert_id": alert["alertId"], "source": "caregiver"})
     api.step(8)
     expect(not api.state()["alerts"], "未恢复关闭")

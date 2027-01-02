@@ -23,7 +23,7 @@ def setup(context):
     urdf = open(os.path.join(pkg, "urdf", f"home_robot_{body}.urdf"), encoding="utf-8").read()
     urdf = urdf.replace("__CONTROLLERS__", os.path.join(pkg, "config", "controllers.yaml"))
     sim = {"use_sim_time": True}
-    # world 里的 model://elder_bed 等模型放在本包的 models/ 下
+    # world 里的 model://elder_sit / home_tv / home_furniture 等模型放在本包的 models/ 下
     os.environ["GAZEBO_MODEL_PATH"] = os.path.join(pkg, "models") + ":" + os.environ.get("GAZEBO_MODEL_PATH", "")
 
     def include(name, **args):

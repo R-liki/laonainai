@@ -43,13 +43,13 @@ DEFAULTS = {  # 参数名 → 默认值(先声明再读取; 类型由默认值�
     "camera_info_topic": "/head_camera/camera_info",
     "publish_rate_hz": 2.0,  # 处理 / 发布频率上限(相机标称 2 Hz); 更快的帧直接丢弃
     "min_score": 0.5,
-    "device_id": "A01",  # 当前服务的老人设备编号(只用于日志与审计事件的上下文; 不把画面里的人和编号绑定), 只允许 A01 / A02
+    "device_id": "A01",  # 当前服务的老人设备编号(只用于日志与审计事件的上下文; 不把画面里的人和编号绑定), 只允许 A01
     # 相机模型: 与 URDF(tools/home_layout.py ROBOT["camera"])一致; CameraInfo 到了以后内参以 K 为准
     "image_width": 1280, "image_height": 960, "hfov_deg": 66.0,
     "camera_x_m": -0.06, "camera_height_m": 1.10, "camera_pitch_deg": 40.0,
     "item_plane_z": geo.COFFEE_TABLE_Z,  # 物品支撑面高度(茶几桌面); 估距离用
     "person_plane_z": geo.FLOOR_Z,  # 人体: 脚踩的地面
-    "max_range_m": 5.0,  # 更远的估计丢弃(户型 7 m × 5 m; 越远误差越大)
+    "max_range_m": 5.0,  # 更远的估计丢弃(户型 8.4 m × 6.0 m; 越远误差越大)
     "items_topic": ms.ITEMS_TOPIC, "persons_topic": ms.PERSONS_TOPIC,
     "publish_item_pose": False,  # true 才往 ITEM_POSE 发(需要 TF map→base_footprint 且检测带 yaw_deg)
     "item_pose_topic": ms.ITEM_POSE_TOPIC, "map_frame": "map", "base_frame": ms.ROBOT_FRAME,
@@ -94,7 +94,7 @@ class VisionNode(Node):
             raise ValueError("参数 detector 只能是 fake(假检测器) 或 yolo(需 ultralytics 与权重)")
         self.device_id = str(self.get_parameter("device_id").value).strip()
         if self.device_id not in DEVICE_IDS:
-            raise ValueError(f"参数 device_id 只能是 {DEVICE_IDS} 之一(后端只接受这两个设备编号), 收到 {self.device_id!r}")
+            raise ValueError(f"参数 device_id 只能是 {DEVICE_IDS} 之一(后端只接受这个设备编号), 收到 {self.device_id!r}")
         self.rate = self._number("publish_rate_hz")
         self.min_score = self._number("min_score")
         frames = int(self._number("max_frames_in_memory"))

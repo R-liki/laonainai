@@ -103,12 +103,12 @@ def test_scrub_does_not_mutate_input_and_copied_output_is_independent(policy):
 
 
 def test_audit_event_has_only_ids_and_counts(policy):
-    ev = policy.audit_event("vision.frame", "A02", frames=10, items=2, persons=1)
-    assert ev == {"kind": "vision.frame", "device_id": "A02", "frames": 10, "items": 2, "persons": 1, "others": 0, "invalid": 0, "images_saved": 0}
+    ev = policy.audit_event("vision.frame", "A01", frames=10, items=2, persons=1)
+    assert ev == {"kind": "vision.frame", "device_id": "A01", "frames": 10, "items": 2, "persons": 1, "others": 0, "invalid": 0, "images_saved": 0}
     assert policy.scrub_metadata(ev) == ev and policy.dropped_fields(ev) == []  # 审计事件本身能原样通过白名单
     assert not any(k in ev for k in ("name", "face", "photo", "bbox", "embedding", "label", "track_id"))
-    assert json.dumps(ev, ensure_ascii=False) == '{"kind": "vision.frame", "device_id": "A02", "frames": 10, "items": 2, "persons": 1, "others": 0, "invalid": 0, "images_saved": 0}'
-    for bad in ("A03", "", "a01", "A01 "):
+    assert json.dumps(ev, ensure_ascii=False) == '{"kind": "vision.frame", "device_id": "A01", "frames": 10, "items": 2, "persons": 1, "others": 0, "invalid": 0, "images_saved": 0}'
+    for bad in ("A02", "A03", "", "a01", "A01 "):
         with pytest.raises(ValueError):
             policy.audit_event("vision.frame", bad)
     for bad in (dict(frames=-1), dict(items=1.5), dict(persons=True), dict(others="1"), dict(invalid=-0.5)):

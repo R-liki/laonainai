@@ -43,7 +43,7 @@ FLOOR_TOL = 0.001  # 靠地的面保持平齐: <= 1 mm
 # 后处理时 z 平移 -H/2 使"原点 = 碰撞盒中心"(与 home.world 里家具模型的 pose 一致, visual 不再加 pose)。
 AXIS_MAP = ("x", "y", "z")  # 输出 (x, y, z) <- 原始的哪一轴; 恒等映射, 留作以后 sculta 改默认坐标时只改这里
 
-FURNITURE_WITHOUT_MESH = {"bed"}  # 床的视觉来自 elder_bed 模型(卧床老人), 不另画网格
+FURNITURE_WITHOUT_MESH: set[str] = set()  # 所有家具(含家用床)均由 Sculta 生成精细网格
 
 
 # ---------- 写 Sculta-Pipe 的小工具 ----------
@@ -324,16 +324,39 @@ def d_charger(d: Design) -> None:
     d.emit("strip", f"box(0.035, 0.20, 0.012) | rot(0, {q(ang)}, 0) | move(0, 0, {q(zc)})", (0.25, 0.95, 0.45), 0.3)
 
 
+def d_bed(d: Design) -> None:
+    """普通家用双人床 1.5×2.0 m: 木质床架 + 软包床头 + 厚床垫 + 被子 + 双枕 + 床尾搭毯.
+    床头在 +y(北), 床尾 -y; 睡眠面约 0.45 m, 碰撞盒高 0.60 m(含低床头板)."""
+    hl, hw, h = d.Lx / 2, d.Ly / 2, d.H
+    wood = (0.55, 0.38, 0.24)
+    d.emit("legs", [box3(x - 0.04, x + 0.04, y - 0.04, y + 0.04, 0, 0.10)
+                    for x in (-(hl - 0.08), hl - 0.08) for y in (-(hw - 0.08), hw - 0.08)], WOOD_DARK)
+    d.raw(f"_rail0 = {box3(-hl, -hl + 0.07, -hw + 0.05, hw - 0.05, 0.06, 0.30)}")
+    d.raw(f"_rail1 = {box3(hl - 0.07, hl, -hw + 0.05, hw - 0.05, 0.06, 0.30)}")
+    d.raw(f"_foot = {box3(-hl, hl, -hw, -hw + 0.06, 0.06, 0.34, 'top_rim, 0.015, segs=2')}")
+    d.raw(f"_head = {box3(-hl, hl, hw - 0.07, hw, 0.06, h, 'top_rim, 0.03, segs=2')}")
+    d.emit("frame", "_rail0 | add(_rail1) | add(_foot) | add(_head)", wood)
+    d.emit("mattress", box3(-hl + 0.06, hl - 0.06, -hw + 0.05, hw - 0.07, 0.27, 0.44, "all, 0.035, segs=2"),
+           (0.93, 0.92, 0.88))
+    d.emit("duvet", box3(-hl + 0.04, hl - 0.04, -hw + 0.03, 0.38, 0.40, 0.50, "all, 0.025, segs=2"), d.base_rgb)
+    d.emit("pillows", [box3(-0.58, -0.09, 0.52, 0.88, 0.43, 0.54, "all, 0.035, segs=2"),
+                       box3(0.09, 0.58, 0.52, 0.88, 0.43, 0.54, "all, 0.035, segs=2")],
+           (0.95, 0.94, 0.91))
+    d.emit("blanket", box3(-hl + 0.06, hl - 0.06, -hw + 0.10, -hw + 0.62, 0.495, 0.545, "all, 0.015, segs=2"),
+           (0.80, 0.72, 0.62))
+
+
 # 家具 -> (设计函数, 正面方向)。正面只用于预览图选机位。
 DESIGNS = {
     "sofa": (d_sofa, "ny"), "coffee_table": (d_coffee_table, "ny"), "tv_cabinet": (d_tv_cabinet, "py"),
     "charger": (d_charger, "px"), "nightstand": (d_nightstand, "ny"), "bookshelf": (d_bookshelf, "py"),
     "sideboard": (d_sideboard, "py"), "kitchen_counter": (d_kitchen_counter, "px"), "dining_table": (d_dining_table, "ny"),
+    "bed": (d_bed, "ny"),
 }
 
 
 def designs() -> dict[str, Design]:
-    """按 home_layout.FURNITURE 的顺序给出每件家具的设计(床不画网格)。"""
+    """按 home_layout.FURNITURE 的顺序给出每件家具的设计。"""
     out: dict[str, Design] = {}
     for f in L.FURNITURE:
         if f["id"] in FURNITURE_WITHOUT_MESH:

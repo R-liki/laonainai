@@ -86,7 +86,7 @@ const keyErrors = async (fn: () => Promise<Response>): Promise<Response> => {
   }
 };
 
-const elderId = z.enum(["A01", "A02"]);
+const elderId = z.enum(["A01"]);
 const source = z.enum(["voice", "screen", "page", "family", "caregiver"]);
 const MODES: (BandMode | "recover")[] = [...BAND_MODES, "recover"];
 const band = z.strictObject({ mode: z.enum(MODES as [BandMode | "recover"]), device_id: elderId.optional(), elder_id: elderId.optional() });

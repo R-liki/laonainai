@@ -3,7 +3,7 @@
   无相机演示(假检测器):  ros2 launch home_care_vision vision.launch.py detector:=fake device_id:=A01
   Gazebo 里:            ros2 launch home_care_vision vision.launch.py use_sim_time:=true fake_profile:=table
   目标机 YOLO(需 ultralytics 与权重):  ros2 launch home_care_vision vision.launch.py detector:=yolo use_sim_time:=true
-参数: detector(fake|yolo) camera_topic device_id(A01|A02) publish_rate_hz min_score fake_profile
+参数: detector(fake|yolo) camera_topic device_id(A01) publish_rate_hz min_score fake_profile
       publish_item_pose(默认 false, 见节点说明) item_pose_topic use_sim_time
 """
 from launch import LaunchDescription

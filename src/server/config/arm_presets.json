@@ -94,8 +94,8 @@
   "items": {
     "remote": {
       "table_pose_world": [
-        2.2,
-        2.735,
+        2.75,
+        3.735,
         0.63
       ],
       "item_yaw_deg": 118.0,
@@ -142,8 +142,8 @@
     },
     "cup": {
       "table_pose_world": [
-        2.43,
-        2.71,
+        2.98,
+        3.71,
         0.665
       ],
       "item_yaw_deg": 0.0,
@@ -190,8 +190,8 @@
     },
     "tissue_pack": {
       "table_pose_world": [
-        2.32,
-        2.72,
+        2.87,
+        3.72,
         0.635
       ],
       "item_yaw_deg": 93.0,

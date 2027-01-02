@@ -29,16 +29,15 @@ export const DEFAULT_RULES: Rules = {
   call120OnSilence: true,
 };
 
-export const ELDER_IDS = ["A01", "A02"] as const;
+export const ELDER_IDS = ["A01"] as const;
 
 /** 编号 ↔ 称呼 映射, 只写入独立的 identity schema, 不进业务表与日志。 */
 export const IDENTITY_SEED = [
-  { elderId: "A01", displayName: "张奶奶", familyContact: "子女端(演示)" },
-  { elderId: "A02", displayName: "李爷爷", familyContact: "子女端(演示)" },
+  { elderId: "A01", displayName: "李爷爷", familyContact: "子女端(演示)" },
 ];
 
 export const DEFAULT_SCHEDULES: MedSchedule[] = [
-  { id: "med-a02-0800", elderId: "A02", time: "08:00", medName: "早餐后的药(模拟)", slot: "1号槽", color: "蓝色", waypointId: "P3", enabled: true },
+  { id: "med-a01-0800", elderId: "A01", time: "08:00", medName: "早餐后的药(模拟·卧室床边)", slot: "1号槽", color: "蓝色", waypointId: "P3", enabled: true },
   { id: "med-a01-1230", elderId: "A01", time: "12:30", medName: "午餐后的药(模拟)", slot: "2号槽", color: "黄色", waypointId: "P2", enabled: true },
 ];
 
@@ -46,7 +45,7 @@ export const TZ_OFFSET_MIN = 8 * 60; // Asia/Shanghai
 export const ACTION_SECONDS = { detect: 2, grasp: 6, place_tray: 5, safe_pose: 2.5 } as const;
 export const PRIORITY = { emergency: 0, med_remind: 1, fetch: 2, return_home: 3, patrol: 4 } as const;
 export const PRIVACY_NOTICE = [
-  "本系统采用假名化: 业务数据与日志只记录编号(A01/A02), 编号与称呼的对应关系单独存放。",
+  "本系统采用假名化: 业务数据与日志只记录编号(A01), 编号与称呼的对应关系单独存放。",
   "编号与称呼、家属联系方式的对应关系加密保存, 只出现在身份映射表里; 管理员可以修改或删除, 删除后只显示编号。",
   "配置访问令牌后, 接口按 家属 / 护理 / 管理员 分级访问: 原始读数仅护理及以上可见, 称呼与联系方式仅限获授权角色。",
   "不做人脸识别, 不采集人脸特征; 人体检测只输出结构化字段, 不保存图像或视频, 不上传云端。",

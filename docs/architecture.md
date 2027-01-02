@@ -43,7 +43,7 @@
 | `arm_server` | 执行后端解出的关节角; 力控夹爪; 用**实际开度**判断是否夹住、是否滑落 |
 | `item_detector` | ArUco → 物体位姿(已知高度平面求交, 不用 PnP 深度); 图像只在内存, 不落盘 |
 | `elder_pose_sim` | 可动老人(Gazebo actor)的真值位姿: 按 `config/elder_path.json`(与 world 同源)做时间插值, 发布 `/home/sim/elder/<id>/pose` 与 TF `map → elder_<id>`; 供人体检测对照、手环运动状态、老人身边减速(P1) |
-| `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带设备编号 A01/A02 |
+| `home_care_band`(M5) | 手环数据源 → `SampleMerger`(合并心率 / 血氧 / 电量, 10 s 无数据按离线)→ `/home/bracelet/health`。`source:=bleak` 用标准 GATT(0x2A37 心率 / 0x2A5E 血氧 / 0x2A19 电量, bleak 延迟导入);`source:=fake` 为剧本假手环(与后端 `sim/band` 模式同名)。样本只带唯一设备编号 A01 |
 | `home_care_voice`(M2) | `/home/voice/say` → TTS 播报;唤醒(按键 / sherpa-onnx KWS)→ 录音 → ASR(sherpa-onnx 流式 zipformer;未安装时降级为文本注入)→ 回声过滤 → `/home/voice/in` 或直接 `POST /api/voice`。半双工:播报中静音麦克风,看门狗防止永久静音。图像不涉及;模型体积见包内 `scripts/install_models.sh --list` |
 | `home_care_vision`(M4, 骨架, 未在 ROS 里运行) | 检测接口 `Detector` + 剧本假检测器 + YOLO 占位(延迟导入 ultralytics,仓库不附带权重与 torch);像素框 + 内参 → 方位 / 距离的纯几何(平面假设, 精度待测);隐私策略 `ImagePolicy`(图像不落盘、人体记录匿名)。默认只发自有话题 `/home/detect/vision/items` 与 `/home/detect/vision/persons`;往 bridge 消费的 `/home/detect/item_pose` 发布默认关闭(`publish_item_pose`, 开启需 TF 与 yaw, 且与 ArUco 节点互斥)。不做跌倒检测、不做人脸识别 |
 | `home_care_bringup`(M7) | 只做组合、不含 ROS 逻辑：`home_care_full.launch.py` 一次拉起 Gazebo 场景 + Nav2 + 机械臂 + 后端桥(`home_sim.launch.py`)、手环数据源(`band:=fake|bleak|none`)、语音节点(`voice:=true|false`), 参数原样透传, 手环与语音节点延后 22 s 等 Gazebo 与桥就绪; `FULL=true bash scripts/start_all.sh` 等价。结构单测 17 项(桩模块); **未在 ROS 2 里运行过** |
@@ -69,7 +69,7 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 再答"需要"时呼叫进行中就不新建(只记时间线 elder_reiterated_need + 通知); 告警上的 emergencyCallId 始终指向最新一条呼叫。
 ```
 
-- **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦 / 不用了谢谢)再判"需要"(需要 / 通知家里人 / 我不行了 / 撑不住了);两位老人同时询问时语音回答判为 `ambiguous`, 只能按编号在屏幕 / 页面回答。
+- **意图**:`voice.ts` 先判"不需要"类否定(别打 120 / 不用麻烦 / 不用了谢谢)再判"需要"(需要 / 通知家里人 / 我不行了 / 撑不住了);本版只有一个老人 A01，语音回答直接归属 A01；`ambiguous` 分支保留给未来多老人扩展。
 - **回声防线**(三层):① 播报文案里不含指令词 —— `tests/speech_scan.test.ts` 静态审计源码里所有会播报的文案(含 `!ok` 时经 `withIntent` 播出的提示):整句(不足 6 字)与任意 2–5 字片段都不得命中任何意图;② 运行期闸门 —— `Engine.say` 对含指令片段的文案拒绝播报,只记 `say_blocked`(fuzz 测试断言正常运行不触发);③ `isEcho`:≥6 字且是 8 s 内(窗口按字数加长:8 s + 250 ms/字,上限 30 s)播报原文子串的输入按回声丢弃(`voice_echo_ignored`)。LLM 开启时回声检查先于 LLM 调用。
 - **呼叫记录**:表 `emergency_calls`(迁移 `0001_emergency_calls.sql`),状态 `triggered / cancelled / handled`;真实电话线路走 `EmergencyCallProvider` 接口,当前为模拟实现。页面上的"拨打 120"是 `tel:120` 链接,由手机浏览器发起。
 - **参数**(`PATCH /api/config`):`ackTimeoutS` 15 · `helpCountdownS` 10 · `helpReaskAfterDeclineS` 120 · `helpMaxReasks` 2 · `call120OnSilence` true。
@@ -89,6 +89,6 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 | 老人 | 实现 | 碰撞 / 导航 |
 |---|---|---|
 | A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(`/usr/share/gazebo-11/media/models/`), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
-| A02(卧室, 卧床) | `models/elder_bed`(医护 `ElderLadyPatient` 的只读复制件, 仅视觉) | 碰撞由 world 里的"床盒子"负责(只留碰撞、不显示), 雷达/地图/物理一致 |
+| A01(客厅沙发, 坐姿看电视) | `models/elder_sit`(复用医护官方 `MaleVisitorSit`: 删除手机网格、灰白头发/眉毛、蓝灰上衣, 仅视觉) | 碰撞由 world 里的沙发/床等家具 `<box>` 负责; 老人模型无碰撞, 雷达/地图/物理一致 |
 
 `tools/check_home_geometry.py` 会校验老人轨迹不穿墙穿家具、步速 ≤ 0.35 m/s、床模型外接框在房间内。

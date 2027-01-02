@@ -8,7 +8,7 @@ place_tray:
   place: [1.9271, 0.0185, 0.5763, 0.4523]
   retreat: [1.9271, -0.1445, 0.0806, 1.1111]
 remote:
-  table_pose_world: [2.2, 2.735, 0.63]
+  table_pose_world: [2.75, 3.735, 0.63]
   item_yaw_deg: 118.0
   approach_pitch_deg: 60
   ee_z: 0.6504
@@ -21,7 +21,7 @@ remote:
   gripper_open_m: 0.075
   gripper_close_m: 0.046
 cup:
-  table_pose_world: [2.43, 2.71, 0.665]
+  table_pose_world: [2.98, 3.71, 0.665]
   item_yaw_deg: 0.0
   approach_pitch_deg: 75
   ee_z: 0.665
@@ -34,7 +34,7 @@ cup:
   gripper_open_m: 0.075
   gripper_close_m: 0.051
 tissue_pack:
-  table_pose_world: [2.32, 2.72, 0.635]
+  table_pose_world: [2.87, 3.72, 0.635]
   item_yaw_deg: 93.0
   approach_pitch_deg: 80
   ee_z: 0.6486

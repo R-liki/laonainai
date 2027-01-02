@@ -61,7 +61,7 @@
 | 沉默 → 询问 + 倒计时 → 通知 + 拨 120 | 15 s + 10 s | 异常开始 → 倒计时 **20 s**(确认约 5 s + 询问 15 s), 倒计时 → 升级 **10 s**; 倒计时中说"不需要"可取消 | `emergency_scenarios.txt` |
 | "我没事" | 不升级 | confirmed, 呼叫 0 条 | `emergency_scenarios.txt` |
 | 家属停止呼叫 / 标记已处理 | 生效 | cancelled(告警仍待处理, 重复处理被拒) / handled | `emergency_scenarios.txt` |
-| 两位老人同时告警 | 按编号区分 | 语音回答判 ambiguous 不代答; 按编号回答后 A01 declined、A02 escalated + 1 条呼叫 | `emergency_scenarios.txt` |
+| 唯一老人 A01 告警升级 | 同一条告警覆盖升级, 不重复建第二条 | 持续异常升级为 urgent 后仍只有 1 条告警; 语音可直接回答“需要”并生成归属 A01 的 1 条呼叫 | 单老人回归测试 / `emergency_scenarios.txt` |
 | 正常数据 24 h 模拟误拨 120 | **0 次** | **0 次**(告警 0、呼叫 0、紧急通知 0) | `emergency_scenarios.txt` |
 | 紧急联系场景合计 | 7 个场景 | **9/9** 项断言通过 | `emergency_scenarios.txt` |
 | 家属端页面(Firefox 161 headless, 实时时钟) | 三结局 + 停止 / 已处理可点 | **8/8**: 需要 → 红色横幅 + `tel:120`; 不需要 / 我没事 → 无呼叫; 沉默 → 倒计时显示 → 自动呼叫; 停止呼叫 / 标记已处理 / 我已处理 | `family_page_vm.txt` + `shot_family_*.png` |

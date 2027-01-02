@@ -1,7 +1,7 @@
 # home_care_band — 手环 BLE 接入层
 
 把手环的**心率 / 血氧 / 电量**按固定频率发布到 `/home/bracelet/health`（`std_msgs/String`，内容是 JSON），
-桥接节点 `home_care_bridge` 把该话题原样 POST 到 `/api/bracelet/ingest`。手环数据只带**设备编号**（`A01` / `A02`），不携带姓名。
+桥接节点 `home_care_bridge` 把该话题原样 POST 到 `/api/bracelet/ingest`。手环数据只带**设备编号**（唯一老人 `A01`），不携带姓名。
 
 ```
 手环(BLE) ─notify─▶ BleakBandSource ─field─▶ SampleMerger ─sample()─▶ band_node ─String(JSON)─▶ /home/bracelet/health
@@ -58,7 +58,7 @@ ros2 topic echo /home/bracelet/health
 |---|---|---|
 | `source` | `fake` | `fake`（假数据源）/ `bleak`（真机） |
 | `address` | 空 | `bleak` 时必填：手环蓝牙 MAC 地址 |
-| `device_id` | `A01` | 只接受 `A01` / `A02`（后端只认这两个编号），非法直接退出 |
+| `device_id` | `A01` | 只接受 `A01`（后端只认这个编号），非法直接退出 |
 | `rate_hz` | `1.0` | 发布频率；**保持持续发布**，后端对 external 手环 10 s 没数据就按离线处理 |
 | `stale_s` | `10.0` | 心率/血氧多久没更新算过期（与后端一致） |
 | `profile` | `normal` | `fake` 用：剧本名 |
@@ -140,4 +140,4 @@ cd laonainai && python3 -m pytest -q home_care_ws/src/home_care_band/test     # 
 
 ## 隐私边界
 
-消息与日志只出现设备编号 `A01` / `A02` 和读数，不出现姓名；端到端脚本同样只用设备编号。
+消息与日志只出现设备编号 `A01` 和读数，不出现姓名；端到端脚本同样只用设备编号。

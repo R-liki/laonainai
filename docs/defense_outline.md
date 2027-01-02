@@ -17,7 +17,7 @@
 
 **边界**（docs/项目计划.md §1"边界"）
 - 健康功能只做提醒、确认、通知，不做医疗诊断；阈值是演示参数，不是医学标准（README.md 首页同一句）。
-- 第一版形态是纯仿真（Gazebo Classic 11）：机器人 = 移动底盘 + 单机械臂（4 自由度 + 夹爪）+ 固定托盘 + 头部相机 / 屏幕 / 扬声器；场景 = 7 m × 5 m 一室一厅。
+- 第一版形态是纯仿真（Gazebo Classic 11）：机器人 = 移动底盘 + 单机械臂（4 自由度 + 夹爪）+ 固定托盘 + 头部相机 / 屏幕 / 扬声器；场景 = 8.4 m × 6.0 m 一室一厅（客厅 5.4×6.0 m + 卧室 3.0×6.0 m），唯一老人 A01 坐在客厅沙发看电视。
 - 仿真验证 ≠ 真机验证；真实手环、真实电话线路、实体机列为后续工作。
 
 **进度与答辩口径**（docs/项目计划.md §0 进度看板，2027-01-01；README.md"现在做到哪一步"同口径）
@@ -75,7 +75,7 @@
 - 数据：业务表在 `public`，只存编号；称呼与家属映射在 `identity` schema；原始读数与事件流保留 24 h。
 - 外部执行器协议：`POST /api/robot/mode {"mode":"external"}` → 轮询 `GET /api/robot/action` → `POST /api/robot/action-result`（导航成功必须带 `pose`；过期 id 返回 `stale`）。
 - 机械臂用自带的碰撞检查 IK + 关节轨迹，没有用 MoveIt 2。
-- 仿真里的人：A01 客厅可动老人 = Gazebo `<actor>`（无碰撞体、雷达看不见，真值靠 `elder_pose_sim`）；A02 卧室卧床老人 = `models/elder_bed`（碰撞由 world 里的"床盒子"负责）。答辩如实说明这一点。
+- 仿真里的人：唯一老人 A01 李爷爷 = `models/elder_sit`（复用医护官方 `MaleVisitorSit`，删手机网格并重上色；静态视觉模型、无碰撞体，雷达看不见；坐客厅沙发朝南看电视）。答辩如实说明这一点。
 
 ## 3. 关键设计决策与理由
 
@@ -116,7 +116,7 @@
 |---|---|---|---|
 | 开场 · 定点巡检 | `post task '{"action":"start_patrol"}'`；`curl -s $B/api/patrol/reports` | 它每到一个点停 3 s，读一次手环，记一条日志，走完出一份报告 | 约 1.5 分钟 |
 | 第一幕 · 帮我拿遥控器 | `post voice '{"text":"帮我拿遥控器"}'` → 等 `activeTask.phase = confirm`（约 15 s）→ `"是的"` → `"拿到了"` | 只拿固定位置的指定物品，拿之前先问一句 | 抓取 → 托盘 → P2 |
-| 第二幕 · 吃药提醒 | `post med/trigger '{"elder_id":"A02"}'` → `"我吃了"`；再来一次不回答 | 只提醒、确认、通知，不判断剂量，不发药 | 15 s 再提醒，30 s 通知（demo_script 注释） |
+| 第二幕 · 吃药提醒 | `post med/trigger '{"elder_id":"A01"}'` → `"我吃了"`；再来一次不回答 | 只提醒、确认、通知，不判断剂量，不发药 | 15 s 再提醒，30 s 通知（demo_script 注释） |
 | 第三幕 · 健康异常 | `post sim/band '{"mode":"mild","device_id":"A01"}'`，建议插在第一幕途中 | 先问老人。说不需要就不联系；说需要马上通知家属并呼叫 120；没回应，倒计时结束才联系。机器人不前往，也不做诊断 | 约 6 s 后停车、收臂、询问；15 s 后进入 10 s 拨号倒计时 |
 | 结局 A | `post voice '{"text":"不需要"}'` | 不联系、不拨 120，机器人继续原任务 | — |
 | 结局 B | `post voice '{"text":"需要"}'`；`curl -s $B/api/emergency`；家属按"停止呼叫"：`post emergency/<callId>/ack '{"action":"cancel","source":"family"}'` | 一条 trigger=accepted 的呼叫记录；红色横幅：拨打 120 / 停止呼叫 / 我已处理 | — |
@@ -184,7 +184,7 @@
 | 沉默 | 异常开始 → 倒计时 20 s（连续异常确认约 5 s + 询问 15 s）；倒计时 → 升级 10 s；trigger=silent | 同上 |
 | 倒计时中说"不需要" | 状态 declined，呼叫 0 条 | 同上 |
 | 老人说"我没事" | confirmed，呼叫 0 条 | 同上 |
-| 两位老人同时告警 | 语音回答判 ambiguous 不代答；按编号回答后 A01 declined、A02 escalated + 1 条呼叫 | 同上 |
+| 单老人场景编号校验 | 唯一老人 A01；A02 作为非法编号在单测中验证会被拒绝 | 同上 |
 | 正常数据 24 h 模拟 | 告警 0、呼叫 0、紧急通知 0（误拨 0 次） | 同上；docs/evidence/vitest_vm.txt 用例 E7 |
 | 家属端页面（Firefox 161 headless，实时时钟） | 8/8：三结局 + 停止呼叫 / 标记已处理 / 我已处理 | docs/evidence/family_page_vm.txt + shot_family_*.png |
 | 家属端页面（Chromium 无头，云端沙箱；同一组场景） | 8/8 | docs/evidence/family_page_ab.txt |
@@ -221,7 +221,7 @@
 
 **数据与隐私边界**（docs/privacy.md §1、§2、§7；docs/architecture.md"数据"）
 - 原始读数（`vitals`）与事件流（`events`，含语音原话、对话记录）只保留 24 h，服务每 10 分钟清一次过期行（参数）。
-- 业务表、事件、通知、日志只出现编号（`A01` / `A02`）；称呼与家属联系方式加密存放。
+- 业务表、事件、通知、日志只出现编号（`A01`）；称呼与家属联系方式加密存放。
 - 语音只存识别后的文本（≤ 100 字），音频不进后端；不做声纹识别。
 - `logs/notifications.jsonl`、`logs/patrol.jsonl` 不自动清理，需手动删除。
 - 演示模式（没配令牌）下匿名即管理员，只适合本机；对外或局域网访问必须配置令牌。
@@ -245,7 +245,7 @@
 - 浏览器 SSE 带不了请求头，`/api/events/stream` 认 `?token=`，令牌会出现在访问日志里。
 
 **第三方模型许可**（docs/CREDITS.md）
-- `ElderLadyPatient`（A02 卧床老人）的 `model.config` 没有许可字段、作者为空；公开仓库前需先确认许可，或改为脚本从 Fuel 下载。
+- `models/elder_sit`（A01，复用 `MaleVisitorSit`）的 `model.config` 没有许可字段、作者为空；公开仓库前需先确认许可，或改为脚本从 Fuel 下载（见 `docs/CREDITS.md`）。
 
 **答辩时不要说的话**
 - 不说"医疗级 / 能诊断 / 能判断剂量"；不说"已接通 120 / 已接真实手环"。

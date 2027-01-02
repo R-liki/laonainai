@@ -79,11 +79,11 @@ describe.skipIf(!BASE)("HTTP API", () => {
     await post("voice", { text: "拿到了" });
     await until(idle, 100);
     // 第二幕
-    expect((await post("med/trigger", { elder_id: "A02" })).ok).toBe(true);
+    expect((await post("med/trigger", { elder_id: "A01" })).ok).toBe(true);
     await until((s) => s.medPending[0]?.phase === "waiting");
     await step(35);
     // 第三幕
-    await post("sim/band", { mode: "urgent", device_id: "A02" });
+    await post("sim/band", { mode: "urgent", device_id: "A01" });
     await step(36); // 告警后 15 s 询问 + 10 s 拨号倒计时才升级(见 docs/项目计划.md §4)
     const notes = (await get("notifications")).items;
     expect(notes.map((n: Json) => n.kind)).toContain("med_unconfirmed");
@@ -94,11 +94,11 @@ describe.skipIf(!BASE)("HTTP API", () => {
     expect(fetchTask).toMatchObject({ state: "done", result: "delivered" });
     const timeline = (await get(`tasks/${fetchTask.taskId}`)).timeline.map((x: Json) => x.event);
     expect(timeline).toEqual(expect.arrayContaining(["created", "started", "suspended", "resumed", "done"]));
-    expect((await get("med/logs")).items[0]).toMatchObject({ state: "escalated", elderId: "A02" });
+    expect((await get("med/logs")).items[0]).toMatchObject({ state: "escalated", elderId: "A01" });
     expect((await get("events?type=say")).items.length).toBeGreaterThan(5);
     const m = await get("metrics");
     const summary = await get("summary");
-    expect(summary.elders.find((x: Json) => x.elderId === "A02")).toMatchObject({ medReminders: 1, medNeedFollowUp: 1 });
+    expect(summary.elders.find((x: Json) => x.elderId === "A01")).toMatchObject({ medReminders: 1, medNeedFollowUp: 1 });
     const card = (await get("notifications")).items.find((n: Json) => n.level === "emergency");
     expect(card.processingRecord.map((x: Json) => x.label)).toEqual(expect.arrayContaining(["已提醒", "已升级"]));
     expect(m.emergencyStopLatencyMsMax.value).toBeLessThanOrEqual(1000);
@@ -123,8 +123,8 @@ describe.skipIf(!BASE)("HTTP API", () => {
     await reset();
     await post("sim/band", { mode: "urgent" });
     await step(30);
-    for (const path of ["state", "notifications", "alerts", "events", "tasks"]) expect(JSON.stringify(await get(path))).not.toMatch(/张奶奶|李爷爷/);
-    expect(JSON.stringify(await get("state?show_names=1"))).toContain("张奶奶");
+    for (const path of ["state", "notifications", "alerts", "events", "tasks"]) expect(JSON.stringify(await get(path))).not.toMatch(/李爷爷/);
+    expect(JSON.stringify(await get("state?show_names=1"))).toContain("李爷爷");
     expect(await post("person", { detected: true, image: "data:..." })).toMatchObject({ ok: false, code: "privacy" });
     expect((await post("person", { detected: true, distance_m: 1.4, pose: "sit" })).ok).toBe(true);
   });

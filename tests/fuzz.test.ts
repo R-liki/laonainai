@@ -24,9 +24,9 @@ function randomAction(e: Engine, r: () => number) {
   const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)];
   const roll = r();
   if (roll < 0.35) C.handleVoice(e, pick(PHRASES));
-  else if (roll < 0.52) C.setBand(e, pick(BAND_MODES), pick(["A01", "A02"]));
-  else if (roll < 0.66) C.setBand(e, "normal", pick(["A01", "A02"]));
-  else if (roll < 0.72) C.triggerMed(e, pick(["A01", "A02"]));
+  else if (roll < 0.52) C.setBand(e, pick(BAND_MODES), "A01");
+  else if (roll < 0.66) C.setBand(e, "normal", "A01");
+  else if (roll < 0.72) C.triggerMed(e, "A01");
   else if (roll < 0.76) ackMed(e, null, r() < 0.8 ? "taken" : "refused", "screen");
   else if (roll < 0.83) {
     const a = pick(Object.values(e.s.alerts));
@@ -34,7 +34,7 @@ function randomAction(e: Engine, r: () => number) {
   } else if (roll < 0.86) C.setEstop(e, !e.s.robot.estop);
   else if (roll < 0.9) C.setFaults(e, pick([{ navFail: 2 }, { graspFail: 2 }, { detectFail: 2 }, { arrivalErrorM: 0.12, arrivalErrorTimes: 2 }]));
   else if (roll < 0.94) C.taskCommand(e, { action: pick(["start_patrol", "start_fetch", "return_home", "cancel"] as const) });
-  else if (roll < 0.97) C.ingestSample(e, { deviceId: pick(["A01", "A02"]), hr: pick([70, 140, 0, null]), spo2: pick([97, 85, null]), battery: pick([80, 5]), link: pick(["online", "offline"] as const), wearing: r() < 0.9 });
+  else if (roll < 0.97) C.ingestSample(e, { deviceId: "A01", hr: pick([70, 140, 0, null]), spo2: pick([97, 85, null]), battery: pick([80, 5]), link: pick(["online", "offline"] as const), wearing: r() < 0.9 });
   e.schedule();
 }
 
@@ -85,7 +85,6 @@ describe("随机压力(第 4 轮审查)", () => {
       // 收敛: 解除急停、恢复读数、护理端处理告警、逐一回应提问, 队列必须清空
       C.setEstop(e, false);
       C.setBand(e, "normal", "A01");
-      C.setBand(e, "normal", "A02");
       C.setFaults(e, { navFail: 0, graspFail: 0, detectFail: 0, arrivalErrorM: null, arrivalErrorTimes: 0 });
       for (let i = 0; i < 1600 && (Object.keys(e.s.tasks).length || Object.keys(e.s.alerts).length); i++) {
         for (const a of Object.values(e.s.alerts)) if (a.state !== "handled") ackAlert(e, a.id, "caregiver");

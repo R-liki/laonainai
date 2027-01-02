@@ -114,9 +114,14 @@ def main() -> int:
         d = min(rect_dist(px, py, box) for px, py in routes)
         check(d >= 0.3, f"背景件 {did} 离路线 {d:.2f} m >= 0.3 m")
 
-    # 可动老人(actor 无碰撞体, 只能靠几何校验防止"穿墙穿家具"): 轨迹每 0.1 m 采样, 离墙/家具 >= 0.25 m; 步速 <= 0.35 m/s
+    # 老人真值轨迹: 静坐(所有航点重合)时只检查位姿在房间内; 可动轨迹每 0.1 m 采样, 离墙/家具 >= 0.25 m, 步速 <= 0.35 m/s
     for eid, a in L.ACTORS.items():
         wps = a["waypoints"]
+        static = max(math.hypot(x - wps[0][1], y - wps[0][2]) for _, x, y, _ in wps) < 1e-6
+        if static:
+            x, y = wps[0][1], wps[0][2]
+            check(0 <= x <= L.ROOM["width"] and 0 <= y <= L.ROOM["depth"], f"老人 {eid} 静态位姿 ({x:.2f}, {y:.2f}) 在房间内")
+            continue
         worst, speeds = 1e9, []
         for (t0, x0, y0, _), (t1, x1, y1, _) in zip(wps, wps[1:]):
             seg = math.hypot(x1 - x0, y1 - y0)
@@ -128,20 +133,33 @@ def main() -> int:
         check(worst >= 0.25, f"老人 {eid} 步行轨迹离墙/家具 {worst:.2f} m >= 0.25 m")
         check(max(speeds) <= 0.35, f"老人 {eid} 步速 {min(speeds):.2f}–{max(speeds):.2f} m/s <= 0.35 m/s")
 
-    # 卧床老人模型: 旋转后的外接框要在房间内, 且相对床盒子的外伸 <= 0.15 m(碰撞仍由床盒子负责)
+    # 唯一老人: 只有一个 A01(李爷爷), 坐在客厅沙发左座, 静态模型外接框在房间内
+    check(len(L.ELDERS) == 1 and L.ELDERS[0]["id"] == "A01", f"老人数量 {len(L.ELDERS)} (唯一 A01)")
     for e in L.ELDERS:
-        if e.get("visual") != "bed_patient":
+        if e.get("visual") != "elder_sit":
             continue
-        bm, yaw = L.BED_MODEL, math.radians(L.BED_MODEL["yaw_deg"])
-        hx, hy, ox = bm["size_xyz"][0] / 2, bm["size_xyz"][1] / 2, bm["center_offset_x"]
-        corners = [(ox + sx * hx, sy * hy) for sx in (-1, 1) for sy in (-1, 1)]
-        pts = [(e["pose"][0] + lx * math.cos(yaw) - ly * math.sin(yaw), e["pose"][1] + lx * math.sin(yaw) + ly * math.cos(yaw)) for lx, ly in corners]
+        sm = L.SIT_MODEL
+        yaw = math.radians(e["pose"][2] + e.get("model_yaw_offset_deg", 0.0))
+        # 模型网格包围盒近似: x[-0.20,0.26], y[-0.60,0.18], 绕原点旋转后检查在房间内
+        locals_ = [(-0.20, -0.60), (0.26, -0.60), (0.26, 0.18), (-0.20, 0.18)]
+        pts = [(e["pose"][0] + lx * math.cos(yaw) - ly * math.sin(yaw), e["pose"][1] + lx * math.sin(yaw) + ly * math.cos(yaw)) for lx, ly in locals_]
         aabb = [min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts)]
         inside = 0 <= aabb[0] and aabb[1] <= L.ROOM["width"] and 0 <= aabb[2] and aabb[3] <= L.ROOM["depth"]
-        bed = L.furniture(e["on_furniture"])["box"]
-        over = max(bed[0] - aabb[0], aabb[1] - bed[1], bed[2] - aabb[2], aabb[3] - bed[3])
-        check(inside, f"老人 {e['id']} 床模型外接框 {aabb[0]:.2f}–{aabb[1]:.2f} × {aabb[2]:.2f}–{aabb[3]:.2f} 在房间内")
-        check(over <= 0.15, f"老人 {e['id']} 床模型相对床盒子外伸 {max(over, 0):.2f} m <= 0.15 m")
+        check(inside, f"老人 {e['id']} 坐姿模型外接框 {aabb[0]:.2f}–{aabb[1]:.2f} × {aabb[2]:.2f}–{aabb[3]:.2f} 在房间内")
+        sofa = L.furniture(e["on_furniture"])["box"]
+        # 大腿/臀部位于沙发座面范围(模型原点在座面中心附近), 腿部前伸不穿出房间即可
+        ax, ay = e["pose"][0], e["pose"][1]
+        check(sofa[0] <= ax <= sofa[1] and sofa[2] <= ay <= sofa[3], f"老人 {e['id']} 位于沙发 {e['on_furniture']} 座位范围")
+        check(sm["size_xyz"][2] < L.ROOM["wall_height"], f"老人 {e['id']} 坐高 {sm['size_xyz'][2]:.2f} m < 墙高 {L.ROOM['wall_height']:.2f} m")
+
+    tv = L.TV_MODEL
+    tx, ty, tz = tv["pose"]
+    sx, sy, sz = tv["size_xyz"]
+    cab = L.furniture("tv_cabinet")["box"]
+    on_cab = cab[0] <= tx - sx / 2 and tx + sx / 2 <= cab[1] and cab[2] <= ty - sy / 2 and ty + sy / 2 <= cab[3]
+    check(on_cab, f"电视 {sx:.2f}×{sz:.2f} m 位于电视柜顶面内")
+    check(abs(tz - L.furniture("tv_cabinet")["height"]) < 1e-6 and tz + sz <= L.ROOM["wall_height"] + 0.05,
+          f"电视底高 {tz:.2f} m 落于柜顶, 顶高 {tz + sz:.2f} m")
 
     table = L.furniture("coffee_table")["box"]
     for it in L.ITEMS:

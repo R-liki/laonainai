@@ -4,7 +4,7 @@
   ros2 run home_care_band band --ros-args -p source:=fake -p device_id:=A01
   ros2 run home_care_band band --ros-args -p source:=bleak -p address:=XX:XX:XX:XX:XX:XX -p device_id:=A01
 读不到数据 / 断连时发 offline 样本(hr / spo2 = null), 不会停止发布(后端靠"持续有数据"判断手环在线)。
-隐私: 消息只带设备编号(A01 / A02), 不携带姓名。本文件是包里唯一 import rclpy 的文件。
+隐私: 消息只带设备编号(A01), 不携带姓名。本文件是包里唯一 import rclpy 的文件。
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class BandNode(Node):
         if source not in ("bleak", "fake"):
             raise ValueError("参数 source 只能是 bleak(真机) 或 fake(假数据源)")
         if device_id not in DEVICE_IDS:
-            raise ValueError(f"参数 device_id 只能是 {DEVICE_IDS} 之一(后端只接受这两个设备编号), 收到 {device_id!r}")
+            raise ValueError(f"参数 device_id 只能是 {DEVICE_IDS} 之一(后端只接受这个设备编号), 收到 {device_id!r}")
         if rate_hz <= 0 or stale_s <= 0:
             raise ValueError("参数 rate_hz / stale_s 必须为正数")
         self.get_logger().info(f"数据源 {source}, 设备编号 {device_id}, 发布 {rate_hz:g} Hz")

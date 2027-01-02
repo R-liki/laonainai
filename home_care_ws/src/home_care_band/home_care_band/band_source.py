@@ -1,6 +1,6 @@
 """BandSource 抽象接口 + SampleMerger(合并心率/血氧/电量, 超时 → None / offline) + BandSample 与 ingest JSON。
 
-不依赖 rclpy / bleak / asyncio, 可在本机单测。隐私边界: 样本只带设备编号(A01/A02), 不携带姓名, 也不需要。
+不依赖 rclpy / bleak / asyncio, 可在本机单测。隐私边界: 样本只带设备编号(A01), 不携带姓名, 也不需要。
 后端契约(/api/bracelet/ingest, strict schema): 恰好 device_id / hr / spo2 / battery / link_state / wearing 六个字段。
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable
 
-DEVICE_IDS = ("A01", "A02")  # 后端只接受这两个设备编号
+DEVICE_IDS = ("A01",)  # 唯一老人 A01: 后端只接受这个设备编号
 LINK_ONLINE = "online"
 LINK_OFFLINE = "offline"
 INGEST_FIELDS = ("device_id", "hr", "spo2", "battery", "link_state", "wearing")
