@@ -12,7 +12,19 @@ export const STEP_MS = 500;
 
 export class Engine {
   fx: Effect[] = [];
+  private navCache = new Map<string, ReturnType<typeof planNav>>();
   constructor(public s: EngineState) {}
+
+  /** 按 (from, to) 精确复用导航计划; 相同输入必得相同结果, 避免重复 A*。 */
+  private planNavCached(from: [number, number, number], to: [number, number, number]): ReturnType<typeof planNav> {
+    const key = `${from[0]},${from[1]},${from[2]}|${to[0]},${to[1]},${to[2]}`;
+    const hit = this.navCache.get(key);
+    if (hit !== undefined) return hit;
+    const plan = planNav(from, to);
+    if (this.navCache.size >= 256) this.navCache.clear();
+    this.navCache.set(key, plan);
+    return plan;
+  }
 
   get now() {
     return this.s.clock.now;
@@ -175,7 +187,7 @@ export class Engine {
     }
     const action: RobotAction = { id: this.nextId("action"), kind, taskId, startedAt: this.now, durationS: 0, timeoutS: 60, ...opts };
     if (kind === "navigate") {
-      const plan = planNav([r.x, r.y, r.yaw], waypoint(opts.waypointId!).pose as [number, number, number]);
+      const plan = this.planNavCached([r.x, r.y, r.yaw], waypoint(opts.waypointId!).pose as [number, number, number]);
       if (plan) action.plan = plan;
       action.durationS = plan ? plan.rotStartS + plan.driveS + plan.rotEndS : 1;
       action.timeoutS = 180;
@@ -322,19 +334,32 @@ export class Engine {
     this.sampleAll();
     tickAlerts(this);
     this.medClock();
+    // 每步只调度一次: 先处理本步新产生的告警/服药任务(抢占、挂起), 再推进动作与任务 tick。
+    // 进度/任务完成引起的下一次调度在下一步开始时生效, 优先级/挂起/恢复语义不变。
     this.schedule();
     this.progressAction();
-    this.schedule();
     const active = this.activeTask();
     if (active) handlers[active.kind].tick?.(this, active);
-    this.schedule();
     this.battery(dtMs / 1000);
     const r = this.s.robot;
     r.light = r.estop || Object.keys(this.s.alerts).length ? "red" : this.activeTask() ? "green" : "blue";
     if (!this.activeTask() && !Object.keys(this.s.alerts).length && !r.estop) this.screen("待命", ["我在这里, 需要帮忙请叫我"]);
   }
 
-  advance(toMs: number) {
-    while (this.s.clock.now + STEP_MS <= toMs) this.step();
+  /**
+   * 推进时钟到 toMs。
+   * - 省略 dtMs: 保持默认 0.5 s 整步, 不足一步的尾差丢弃(既有确定性测试行为不变)。
+   * - 传入精确 dtMs(毫秒, 由调用方按墙钟差值给出): 按 dtMs 步进, 末段不足一步时以剩余时间补一个分数步,
+   *   使时钟精确对齐到 toMs(eliminate 丢弃的 <500ms 尾差)。
+   */
+  advance(toMs: number, dtMs?: number) {
+    if (dtMs === undefined) {
+      while (this.s.clock.now + STEP_MS <= toMs) this.step();
+      return;
+    }
+    if (!(dtMs > 0) || !Number.isFinite(dtMs)) return;
+    while (this.s.clock.now + dtMs <= toMs) this.step(dtMs);
+    const tail = toMs - this.s.clock.now;
+    if (tail > 0) this.step(tail);
   }
 }

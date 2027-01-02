@@ -386,8 +386,8 @@
    ],
    "pitch_down_deg": 40,
    "hfov_deg": 66,
-   "width": 1280,
-   "height": 960
+   "width": 640,
+   "height": 480
   },
   "tray": {
    "center": [

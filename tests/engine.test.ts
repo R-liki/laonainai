@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import presets from "../src/server/config/arm_presets.json";
 import { confirmFetch } from "../src/server/core/tasks/fetch";
-import { actionResult, handleVoice, ingestSample, initialState, respondHealth, setNavMode, setBand, setEstop, setFaults, setPerson, setRules, taskCommand, triggerMed } from "../src/server/core/commands";
+import { actionResult, handleVoice, ingestSample, initialState, resetRules, respondHealth, setNavMode, setBand, setEstop, setFaults, setPerson, setRules, taskCommand, triggerMed } from "../src/server/core/commands";
+import { DEFAULT_RULES } from "../src/server/core/config";
 import { resolveEmergencyCall } from "../src/server/core/emergency";
 import { Engine } from "../src/server/core/engine";
 import { ackAlert } from "../src/server/core/health";
@@ -869,5 +870,317 @@ describe("语音意图与运动学", () => {
     expect(presets.doc_nominal_feasible).toBe(false);
     expect(graspable(ITEMS[0], waypoint("P1").pose).ok).toBe(true);
     expect(graspable({ ...ITEMS[0], yaw_deg: 0 }, waypoint("P1").pose).ok).toBe(false);
+  });
+});
+
+describe("外部执行器取物全链路(精确动作结果)", () => {
+  it("外部执行器: 导航失败重试 → 识别 → 确认 → 抓取 → 放托盘 → 送达 → 回充电位", () => {
+    const e = make();
+    expect(setNavMode(e, "external").ok).toBe(true);
+    expect(handleVoice(e, "帮我拿遥控器")).toMatchObject({ ok: true, intent: "fetch" });
+    e.schedule();
+    const cur = () => e.s.robot.action!;
+    expect(cur()).toMatchObject({ kind: "navigate", waypointId: "P1" });
+    // 外部导航失败 1 次: 任务重试计数 +1, 重新发起导航
+    expect(actionResult(e, cur().id, { success: false, message: "外部执行器暂不可用" })).toMatchObject({ ok: true });
+    expect(cur()).toMatchObject({ kind: "navigate", waypointId: "P1" });
+    expect(task(e, "fetch")!.data.navRetry).toBe(1);
+    expect(task(e, "fetch")!.retryCount).toBe(1);
+    // 导航成功必须带实测位姿
+    expect(actionResult(e, cur().id, { success: true })).toMatchObject({ ok: false, code: "invalid" });
+    expect(actionResult(e, cur().id, { success: true, pose: waypoint("P1").pose as [number, number, number] })).toMatchObject({ ok: true });
+    expect(phase(e, "fetch")).toBe("detect");
+    expect(cur().kind).toBe("detect");
+    actionResult(e, cur().id, { success: true });
+    expect(phase(e, "fetch")).toBe("confirm");
+    expect(handleVoice(e, "是").ok).toBe(true);
+    expect(phase(e, "fetch")).toBe("grasp");
+    actionResult(e, cur().id, { success: true });
+    expect(e.s.robot.holding).toBe("remote");
+    expect(phase(e, "fetch")).toBe("place_tray");
+    actionResult(e, cur().id, { success: true });
+    expect(e.s.robot).toMatchObject({ holding: null, tray: "remote" });
+    expect(phase(e, "fetch")).toBe("stow");
+    expect(cur().kind).toBe("safe_pose");
+    actionResult(e, cur().id, { success: true });
+    expect(e.s.robot.arm).toBe("safe");
+    expect(phase(e, "fetch")).toBe("nav_p2");
+    expect(cur()).toMatchObject({ kind: "navigate", waypointId: "P2" });
+    actionResult(e, cur().id, { success: true, pose: waypoint("P2").pose as [number, number, number] });
+    expect(phase(e, "fetch")).toBe("handover");
+    expect(said(e)).toContain("遥控器已经放在托盘上了。");
+    expect(handleVoice(e, "拿到了").ok).toBe(true);
+    expect(finished(e, "fetch")!.result).toBe("delivered");
+    expect(e.openTasks("return_home")).toHaveLength(1);
+    e.schedule();
+    expect(cur()).toMatchObject({ kind: "navigate", waypointId: "P0" });
+    actionResult(e, cur().id, { success: true, pose: waypoint("P0").pose as [number, number, number] });
+    expect(e.openTasks()).toHaveLength(0);
+    expect(e.s.robot).toMatchObject({ x: waypoint("P0").pose[0], y: waypoint("P0").pose[1], yaw: waypoint("P0").pose[2], tray: null, holding: null, arm: "safe" });
+  });
+
+  it("外部执行器超时: 抓取 60 s 无结果按失败处理, 自动重试 1 次后兜底", () => {
+    const e = make();
+    setNavMode(e, "external");
+    handleVoice(e, "帮我拿遥控器");
+    e.schedule();
+    const cur = () => e.s.robot.action!;
+    actionResult(e, cur().id, { success: true, pose: waypoint("P1").pose as [number, number, number] });
+    actionResult(e, cur().id, { success: true }); // 识别成功 → confirm
+    expect(phase(e, "fetch")).toBe("confirm");
+    handleVoice(e, "是");
+    expect(phase(e, "fetch")).toBe("grasp");
+    expect(cur().timeoutS).toBe(60);
+    run(e, 60);
+    expect(phase(e, "fetch")).toBe("grasp");
+    expect(task(e, "fetch")!.data.graspRetry).toBe(1);
+    run(e, 60);
+    expect(finished(e, "fetch")!.status).toBe("failed");
+    expect(e.openTasks("fetch")).toHaveLength(0);
+    expect(events(e, "action_finished").filter((a) => a.kind === "grasp").every((a) => a.success === false)).toBe(true);
+  });
+});
+
+describe("服药提醒延迟通知 med_delayed", () => {
+  it("任务 600 s 未送达只通知一次; 解除急停后正常送达并确认", () => {
+    const e = make();
+    setEstop(e, true);
+    expect(triggerMed(e, "A02").ok).toBe(true);
+    const t = task(e, "med_remind")!;
+    run(e, 599);
+    expect(notes(e).filter((n) => n.kind === "med_delayed")).toHaveLength(0);
+    run(e, 2);
+    expect(t.data.delayNotified).toBe(true);
+    const delayed = notes(e).filter((n) => n.kind === "med_delayed");
+    expect(delayed).toHaveLength(1);
+    expect(delayed[0]).toMatchObject({ kind: "med_delayed", level: "warning", audience: "caregiver", elderId: "A02", relatedId: t.id });
+    expect(delayed[0].title).toContain("A02");
+    run(e, 60);
+    expect(notes(e).filter((n) => n.kind === "med_delayed")).toHaveLength(1);
+    expect(e.openTasks("med_remind")).toHaveLength(1);
+    setEstop(e, false);
+    expect(until(e, () => phase(e, "med_remind") === "waiting", 100)).toBe(true);
+    expect(handleVoice(e, "我吃了").ok).toBe(true);
+    expect(medState(e)).toBe("confirmed");
+    expect(e.openTasks("med_remind")).toHaveLength(0);
+  });
+});
+
+const callsOfEmergency = (e: Engine) => Object.values(e.s.emergencyCalls);
+
+describe("时钟跳变 clock_jump", () => {
+  it("跳变 1 h 后待确认告警立即进入倒计时并按新时间升级", () => {
+    const e = make();
+    setBand(e, "mild", "A01");
+    run(e, 7);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", helpPhase: "ask" });
+    // 模拟 store.ts 长时间停机后的追帧: 记录事件并把时钟直接拨到新时间
+    e.event("clock_jump", { skippedS: 3600 });
+    e.s.clock.now += 3_600_000;
+    e.step();
+    expect(events(e, "clock_jump")).toHaveLength(1);
+    expect(alerts(e)[0].helpPhase).toBe("countdown");
+    run(e, 11);
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(callsOfEmergency(e)).toHaveLength(1);
+    expect(callsOfEmergency(e)[0]).toMatchObject({ trigger: "silent", channels: ["family", "120"] });
+  });
+
+  it("跳变跳过服药窗口(超过 5 min)不补发; 落在窗口内仍触发一次", () => {
+    const missed = make();
+    missed.s.clock.now = Date.parse("2027-01-06T07:00:00+08:00");
+    missed.s.firedSchedules = [];
+    for (const b of Object.values(missed.s.bracelets)) b.lastSampleAt = 0;
+    missed.event("clock_jump", { skippedS: 7200 });
+    missed.s.clock.now = Date.parse("2027-01-06T09:00:00+08:00");
+    run(missed, 10);
+    expect(missed.openTasks("med_remind")).toHaveLength(0);
+
+    const hit = make();
+    hit.s.clock.now = Date.parse("2027-01-06T08:02:00+08:00");
+    for (const b of Object.values(hit.s.bracelets)) b.lastSampleAt = 0;
+    run(hit, 1);
+    expect(hit.openTasks("med_remind")).toHaveLength(1);
+    expect(task(hit, "med_remind")!.data.elderId).toBe("A02");
+    expect(hit.firedSchedules).toContain("2027-01-06:med-a02-0800");
+  });
+});
+
+describe("参数校验 setRules / resetRules", () => {
+  it("非法组合被拒绝且不修改现有规则; 合法补丁合并生效; resetRules 恢复默认", () => {
+    const e = make();
+    expect(setRules(e, { urgent: { hrHigh: 100, hrLow: 40, spo2Low: 90 } })).toMatchObject({ ok: false, code: "invalid" });
+    expect(setRules(e, { urgent: { hrHigh: 130, hrLow: 50, spo2Low: 90 } })).toMatchObject({ ok: false, code: "invalid" });
+    expect(setRules(e, { urgent: { hrHigh: 130, hrLow: 40, spo2Low: 93 } })).toMatchObject({ ok: false, code: "invalid" });
+    expect(setRules(e, { mild: { hrHigh: 50, hrLow: 50, spo2Low: 93 } })).toMatchObject({ ok: false, code: "invalid" });
+    expect(setRules(e, { medAckTimeoutS: 15 })).toMatchObject({ ok: false, code: "invalid" });
+    expect(e.s.rules.ackTimeoutS).toBe(15);
+    expect(e.s.rules.mild).toEqual(DEFAULT_RULES.mild);
+    expect(events(e, "rules_changed")).toHaveLength(0);
+
+    expect(setRules(e, { ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 } }).ok).toBe(true);
+    expect(e.s.rules).toMatchObject({ ackTimeoutS: 20, mild: { hrHigh: 120, hrLow: 45, spo2Low: 92 }, urgent: { hrHigh: 130, hrLow: 40, spo2Low: 90 } });
+    expect(events(e, "rules_changed")).toHaveLength(1);
+
+    expect(resetRules(e).ok).toBe(true);
+    expect(e.s.rules).toEqual(DEFAULT_RULES);
+  });
+
+  it("规则修改影响判定: 单样本 + 3 s 确认超时 + 沉默不拨 120", () => {
+    const e = make();
+    expect(setRules(e, { consecutiveSamples: 1, minDurationS: 0, ackTimeoutS: 3, call120OnSilence: false }).ok).toBe(true);
+    setBand(e, "mild", "A01");
+    run(e, 1);
+    expect(alerts(e)).toHaveLength(1);
+    const a = alerts(e)[0];
+    expect(a.state).toBe("pending_confirm");
+    run(e, 3);
+    expect(alerts(e)[0].state).toBe("escalated");
+    expect(alerts(e)[0].escalatedAt! - a.promptedAt).toBeLessThanOrEqual(3500);
+    expect(emergencyNotes(e)).toHaveLength(1);
+    expect(callsOfEmergency(e)).toHaveLength(0);
+  });
+});
+
+describe("急停恢复", () => {
+  it("抓取中急停: 动作取消、任务挂起、新任务排队; 解除后先收臂再按优先级恢复", () => {
+    const e = make();
+    handleVoice(e, "帮我拿遥控器");
+    until(e, () => phase(e, "fetch") === "confirm");
+    handleVoice(e, "是");
+    expect(e.s.robot.action?.kind).toBe("grasp");
+    setEstop(e, true);
+    expect(e.s.robot.action).toBeNull();
+    expect(e.s.robot.arm).toBe("extended");
+    expect(task(e, "fetch")!.status).toBe("suspended");
+    const pos = [e.s.robot.x, e.s.robot.y, e.s.robot.yaw];
+    triggerMed(e, "A02");
+    run(e, 10);
+    expect([e.s.robot.x, e.s.robot.y, e.s.robot.yaw]).toEqual(pos);
+    expect(e.s.robot.action).toBeNull();
+    expect(task(e, "med_remind")!.status).toBe("queued");
+    // 急停中监测与告警仍运行
+    setBand(e, "mild", "A01");
+    run(e, 7);
+    expect(alerts(e)).toHaveLength(1);
+    expect(e.openTasks("emergency")).toHaveLength(1);
+    setBand(e, "normal", "A01");
+    setEstop(e, false);
+    // 机械臂不在安全位: 解除后先收臂
+    expect(e.s.robot.action?.kind).toBe("safe_pose");
+    const order: string[] = [];
+    expect(
+      until(e, () => {
+        const k = e.activeTask()?.kind;
+        if (k && order.at(-1) !== k) order.push(k);
+        for (const a of Object.values(e.s.alerts)) if (a.state !== "handled") ackAlert(e, a.id, "caregiver");
+        const t = e.activeTask();
+        if (t?.kind === "fetch" && t.phase === "confirm") confirmFetch(e, true);
+        if (t?.kind === "med_remind" && t.phase === "waiting") ackMed(e, null, "taken", "screen");
+        if (e.s.robot.tray === "remote") handleVoice(e, "拿到了");
+        return e.openTasks().length === 0;
+      }, 400),
+    ).toBe(true);
+    expect(order[0]).toBe("emergency");
+    expect(order.filter((k) => k !== "emergency").slice(0, 2)).toEqual(["med_remind", "fetch"]);
+    expect(finished(e, "fetch")!.result).toBe("delivered");
+    expect(medState(e)).toBe("confirmed");
+    expect(e.s.robot).toMatchObject({ tray: null, holding: null, arm: "safe" });
+  });
+});
+
+describe("巡检取消时已完成圈数", () => {
+  it("按已记录检查点统计 lapsCompleted: 第2圈末取消=2, 第2圈中=1, 未开始=0, 正常完成=请求圈数", () => {
+    const e = make();
+    taskCommand(e, { action: "start_patrol", laps: 3 });
+    until(e, () => (task(e, "patrol")?.data.rows?.length ?? 0) >= 8, 600);
+    expect(task(e, "patrol")!.data).toMatchObject({ lap: 3, index: 0 });
+    e.cancelTask(task(e, "patrol")!, "测试取消: 第2圈末");
+    expect(fx(e, "patrolReport").at(-1)!.report).toMatchObject({ status: "cancelled", lapsRequested: 3, lapsCompleted: 2, arrivals: 8, targets: 12 });
+    expect(e.openTasks("patrol")).toHaveLength(0);
+
+    const f = make();
+    taskCommand(f, { action: "start_patrol", laps: 3 });
+    until(f, () => (task(f, "patrol")?.data.rows?.length ?? 0) >= 5, 600);
+    f.cancelTask(task(f, "patrol")!, "测试取消: 第2圈中");
+    expect(fx(f, "patrolReport").at(-1)!.report).toMatchObject({ status: "cancelled", lapsCompleted: 1, arrivals: 5 });
+
+    const g = make();
+    taskCommand(g, { action: "start_patrol", laps: 3 });
+    g.cancelTask(task(g, "patrol")!, "测试取消: 未开始");
+    expect(fx(g, "patrolReport").at(-1)!.report).toMatchObject({ status: "cancelled", lapsCompleted: 0, arrivals: 0 });
+
+    const h = make();
+    taskCommand(h, { action: "start_patrol", laps: 2 });
+    until(h, () => !task(h, "patrol"), 600);
+    expect(fx(h, "patrolReport").at(-1)!.report).toMatchObject({ status: "done", lapsRequested: 2, lapsCompleted: 2, arrivals: 8 });
+  });
+});
+
+describe("精确步进 advance(toMs, dt)", () => {
+  it("默认步进保持 0.5 s 整步并丢弃不足一步的尾差(既有行为不变)", () => {
+    const e = make();
+    const t0 = e.now;
+    e.advance(t0 + 1234);
+    expect(e.now).toBe(t0 + 1000);
+    expect(e.s.robot.battery).toBeCloseTo(90.025 + 1 * 0.05, 5);
+  });
+
+  it("显式 dt=500 也补足尾差: 700→500+200, 503→500+3", () => {
+    const e = make();
+    const t0 = e.now;
+    e.advance(t0 + 700, 500);
+    expect(e.now).toBe(t0 + 700);
+    expect(e.s.robot.battery).toBeCloseTo(90.025 + 0.7 * 0.05, 5);
+    const f = make();
+    const f0 = f.now;
+    f.advance(f0 + 503, 500);
+    expect(f.now).toBe(f0 + 503);
+    expect(f.s.robot.battery).toBeCloseTo(90.025 + 0.503 * 0.05, 5);
+  });
+
+  it("显式精确 dt: 时钟精确对齐 toMs, 末段不足一步补分数步", () => {
+    const e = make();
+    const t0 = e.now;
+    e.advance(t0 + 950, 200); // 200×4 + 150
+    expect(e.now).toBe(t0 + 950);
+    expect(e.s.robot.battery).toBeCloseTo(90.025 + 0.95 * 0.05, 5);
+    const f = make();
+    const f0 = f.now;
+    f.advance(f0 + 1337, 1337);
+    expect(f.now).toBe(f0 + 1337);
+    const g = make();
+    const g0 = g.now;
+    g.advance(g0 + 2000, 700); // 700 + 700 + 600
+    expect(g.now).toBe(g0 + 2000);
+    expect(g.s.robot.battery).toBeCloseTo(90.025 + 2 * 0.05, 5);
+    const h = make();
+    const h0 = h.now;
+    h.advance(h0 + 50, 100); // 不足一个 dt: 单个 50 ms 分数步
+    expect(h.now).toBe(h0 + 50);
+    expect(h.s.robot.battery).toBeCloseTo(90.025 + 0.05 * 0.05, 5);
+  });
+
+  it("精确 dt 下计时器照常生效(手环采样与告警)", () => {
+    const e = make();
+    setBand(e, "mild", "A01");
+    const t0 = e.now;
+    e.advance(t0 + 7000, 100);
+    expect(e.now).toBe(t0 + 7000);
+    expect(alerts(e)).toHaveLength(1);
+    expect(alerts(e)[0]).toMatchObject({ state: "pending_confirm", helpPhase: "ask" });
+  });
+
+  it("零/负/非有限 dt 与回退时间不推进也不死循环", () => {
+    const e = make();
+    const t0 = e.now;
+    e.advance(t0, 100);
+    e.advance(t0 - 1000, 100);
+    e.advance(t0 + 1000, 0);
+    e.advance(t0 + 1000, -5);
+    e.advance(t0 + 1000, Number.NaN);
+    expect(e.now).toBe(t0);
+    e.advance(t0 + 1000, 100);
+    expect(e.now).toBe(t0 + 1000);
   });
 });

@@ -100,6 +100,7 @@ export interface Alert {
   declines: number; // 老人说"不需要"的次数
   reasks: number; // 说"不需要"之后再问的次数(上限 helpMaxReasks)
   emergencyCallId: string | null;
+  notifyRefs?: { id: string; kind: string }[]; // 发给该告警的通知记录(id + kind), 处理告警时据此按 notificationId 更新通知状态
 }
 
 /** 紧急呼叫记录(仿真: 生成记录即视为"已拨出"; 真实线路走 EmergencyCallProvider, 见 docs/项目计划.md)。 */
@@ -340,9 +341,10 @@ export type Effect =
   | { t: "alert"; alert: Alert }
   | { t: "alertEvent"; ts: number; alertId: string; event: string; detail: Record<string, unknown> }
   | { t: "emergencyCall"; call: EmergencyCall }
+  | { t: "emergencyCallPlace"; callId: string; trigger?: string; channels?: string[] }
   | { t: "vital"; sample: Sample; level: string }
   | { t: "notification"; n: Notification }
-  | { t: "notificationStatus"; relatedId: string; status: "handled" }
+  | { t: "notificationStatus"; relatedId: string; status: "handled"; notificationId?: string; kind?: string; alertId?: string }
   | { t: "medLog"; log: MedLog }
   | { t: "patrolLog"; taskId: string; row: PatrolRow }
   | { t: "patrolReport"; report: PatrolReport }

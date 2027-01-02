@@ -38,7 +38,10 @@ def main() -> int:
         try:
             from ament_index_python.packages import get_package_share_directory
             import json
-            for eid in json.load(open(get_package_share_directory("home_care_gazebo") + "/config/elder_path.json", encoding="utf-8")):
+            path_file = get_package_share_directory("home_care_gazebo") + "/config/elder_path.json"
+            with open(path_file, encoding="utf-8") as f:
+                eids = list(json.load(f))
+            for eid in eids:
                 n.create_subscription(PoseStamped, f"/home/sim/elder/{eid}/pose", lambda m, eid=eid: elders.append((eid, m.pose.position.x, m.pose.position.y, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)), reliable_latched)
         except Exception as e:  # noqa: BLE001
             print(f"[warn] elder pose 订阅失败: {e}")

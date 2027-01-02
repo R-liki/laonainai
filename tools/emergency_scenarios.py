@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""紧急联系"先问老人"的 7 个场景(docs/项目计划.md §4 / M5 验收), 通过 HTTP + 手动时钟跑, 输出记录表。
+"""紧急联系"先问老人"的 7 组场景 / 9 项断言(docs/项目计划.md §4 / M5 验收), 通过 HTTP + 手动时钟跑, 输出记录表。
 
     先启动服务, 然后:
     python3 tools/emergency_scenarios.py --base http://127.0.0.1:3000

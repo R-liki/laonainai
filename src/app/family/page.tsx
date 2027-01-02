@@ -1,17 +1,19 @@
 "use client";
 // 家属端 / 护理端页面(M6 P0 部分): 紧急联系横幅、tel:120 一键拨打、停止呼叫 / 已处理、老人手环读数、机器人屏幕镜像。
 // 数据: /api/state 每 1 s 轮询 + /api/events/stream (SSE) 事件到达立即刷新 → 告警到弹窗 ≤ 1 s。
-// 口令: 局域网访问时在输入框填 HOME_CARE_API_TOKEN, 存在浏览器 localStorage。
-import { useCallback, useEffect, useMemo, useState } from "react";
+// 口令: 局域网访问时在输入框填 HOME_CARE_API_TOKEN, 经 POST /api/auth 换取 HttpOnly cookie,
+//       同源 fetch 与 EventSource 自动携带, 不再存 localStorage。
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 type Json = Record<string, any>;
 const API = "/api";
 
-async function api(path: string, body?: unknown, token?: string | null): Promise<Json> {
+async function api(path: string, body?: unknown): Promise<Json> {
   const res = await fetch(`${API}/${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: { ...(body !== undefined && { "content-type": "application/json" }), ...(token && { "x-api-key": token }) },
+    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
     cache: "no-store",
   });
   const type = res.headers.get("content-type") ?? "";
@@ -24,48 +26,138 @@ const TRIGGER_TEXT: Record<string, string> = { accepted: "老人同意", silent:
 const CALL_STATUS: Record<string, string> = { triggered: "拨打中", cancelled: "已停止", handled: "已处理" };
 
 export default function FamilyPage() {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  // authState: 是否已通过鉴权; token 模式下未授权时不发起 SSE, 避免 EventSource 401 进入 CLOSED 后永不重连
+  const [authState, setAuthState] = useState<"unknown" | "ok" | "unauthorized">("unknown");
+  // authEpoch: 每次 /api/auth 成功递增, 驱动 SSE effect 重建连接(携带新 cookie)
+  const [authEpoch, setAuthEpoch] = useState(0);
   const [state, setState] = useState<Json | null>(null);
+  const [clockNow, setClockNow] = useState<string | null>(null);
   const [calls, setCalls] = useState<Json[]>([]);
   const [notes, setNotes] = useState<Json[]>([]);
   const [connected, setConnected] = useState(false);
   const [message, setMessage] = useState("");
-  const [msgTimer, setMsgTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+  const msgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshSeq = useRef(0);
+  const actSeq = useRef(0);
+  const mounted = useRef(true);
   const [showConsole, setShowConsole] = useState(false);
 
+  const flash = useCallback((text: string) => {
+    setMessage(text);
+    if (msgTimer.current) clearTimeout(msgTimer.current);
+    msgTimer.current = setTimeout(() => setMessage(""), 6000);
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (msgTimer.current) clearTimeout(msgTimer.current);
+    };
+  }, []);
+
   const refresh = useCallback(async () => {
-    const t = localStorage.getItem("home_care_token") || null;
-    const [s, c, n] = await Promise.all([api("state?show_names=1", undefined, t), api("emergency", undefined, t), api("notifications?show_names=1", undefined, t)]);
-    if (s.ok) setState(s);
-    if (c.ok) setCalls(c.items);
-    if (n.ok) setNotes(n.items);
+    const seq = ++refreshSeq.current;
+    try {
+      const [s, c, n] = await Promise.all([api("state?show_names=1"), api("emergency"), api("notifications?show_names=1")]);
+      if (seq !== refreshSeq.current || !mounted.current) return; // 丢弃过期响应, 避免轮询与 SSE 乱序覆盖
+      if (s.ok) {
+        setAuthState((prev) => (prev === "ok" ? prev : "ok"));
+        setState(s);
+        if (typeof s.clock?.now === "string" && !Number.isNaN(Date.parse(s.clock.now))) setClockNow(s.clock.now);
+      } else if (s.code === "unauthorized") {
+        setAuthState((prev) => (prev === "unauthorized" ? prev : "unauthorized"));
+      }
+      if (c.ok) setCalls(c.items);
+      if (n.ok) setNotes(n.items);
+    } catch { /* 断网时保留上次数据, 下轮继续重试 */ }
   }, []);
 
   // 1 s 轮询(兜底) + SSE(即时)
+  // 依赖 authState / authEpoch: 未授权时只轮询; 授权成功或重新授权后重建 EventSource(旧连接在 cleanup 关闭)
   useEffect(() => {
     const first = setTimeout(() => void refresh(), 0);
     const timer = setInterval(() => void refresh(), 1000);
     let es: EventSource | null = null;
+    let active = true;
+    const cleanupPolling = () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+    if (authState !== "ok") return cleanupPolling;
+    const onEvent = (ev: Event) => {
+      if (!active) return;
+      try {
+        const raw = "data" in ev && typeof ev.data === "string" ? ev.data : null;
+        const data = raw ? JSON.parse(raw) : null;
+        // SSE 载荷 ts 是事件创建时刻(ev.ts), 不是当前引擎时钟; 仅单调更新兜底,
+        // 倒计时以 /api/state 的 clock.now 为准, 重放历史事件不会把 clockNow 回拨
+        const ts = typeof data?.ts === "string" ? Date.parse(data.ts) : NaN;
+        if (!Number.isNaN(ts)) {
+          setClockNow((prev) => {
+            const prevMs = prev ? Date.parse(prev) : NaN;
+            return Number.isNaN(prevMs) || ts > prevMs ? new Date(ts).toISOString() : prev;
+          });
+        }
+      } catch { /* 忽略非法事件数据 */ }
+      void refresh();
+    };
     try {
       es = new EventSource(`${API}/events/stream`);
-      es.onopen = () => setConnected(true);
-      es.onerror = () => setConnected(false);
-      es.onmessage = () => void refresh();
-      for (const t of ["alert", "emergency_call", "notification"]) es.addEventListener(t, () => void refresh());
+      es.onopen = () => { if (active) setConnected(true); };
+      es.onerror = () => { if (active) setConnected(false); };
+      es.onmessage = onEvent;
+      for (const t of ["alert", "emergency_call", "notification"]) es.addEventListener(t, onEvent);
     } catch { /* 浏览器不支持 SSE 时只靠轮询 */ }
-    return () => { clearTimeout(first); clearInterval(timer); es?.close(); };
-  }, [refresh]);
+    return () => {
+      active = false;
+      cleanupPolling();
+      if (mounted.current) setConnected(false);
+      for (const t of ["alert", "emergency_call", "notification"]) es?.removeEventListener(t, onEvent);
+      es?.close();
+    };
+  }, [refresh, authState, authEpoch]);
 
   const elders: Json[] = state?.elders ?? [];
   const alerts: Json[] = state?.alerts ?? [];
   const activeCalls = useMemo(() => calls.filter((c) => c.status === "triggered"), [calls]);
   const asking = alerts.filter((a) => a.state === "pending_confirm");
-  const act = async (path: string, body: unknown, okText: string) => {
-    const r = await api(path, body, localStorage.getItem("home_care_token") || null);
-    setMessage(r.ok ? okText : `失败: ${r.message ?? ""}`);
-    if (msgTimer) clearTimeout(msgTimer);
-    setMsgTimer(setTimeout(() => setMessage(""), 6000));
-    await refresh();
+
+  const act = useCallback(async (path: string, body: unknown, okText: string) => {
+    const seq = ++actSeq.current;
+    try {
+      const r = await api(path, body);
+      if (seq !== actSeq.current || !mounted.current) return;
+      flash(r.ok ? okText : `失败: ${r.message ?? ""}`);
+      await refresh();
+    } catch (err) {
+      if (seq !== actSeq.current || !mounted.current) return;
+      flash(`失败: ${err instanceof Error ? err.message : "网络错误"}`);
+    }
+  }, [flash, refresh]);
+
+  const submitToken = async (e: FormEvent) => {
+    e.preventDefault();
+    const seq = ++actSeq.current;
+    setAuthBusy(true);
+    try {
+      const r = await api("auth", { token });
+      if (seq !== actSeq.current || !mounted.current) return;
+      flash(r.ok ? "已授权" : `失败: ${r.message ?? ""}`);
+      if (r.ok) {
+        setToken("");
+        setAuthState("ok");
+        setAuthEpoch((n) => n + 1); // 重建 SSE: 401 后 EventSource 已 CLOSED, 必须新建才能恢复实时推送
+        await refresh();
+      }
+    } catch (err) {
+      if (seq !== actSeq.current || !mounted.current) return;
+      flash(`失败: ${err instanceof Error ? err.message : "网络错误"}`);
+    } finally {
+      if (mounted.current) setAuthBusy(false);
+    }
   };
 
   return (
@@ -77,8 +169,11 @@ export default function FamilyPage() {
         </div>
         <div className="flex items-center gap-3 text-sm">
           <span className={`rounded-full px-3 py-1 ${connected ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>{connected ? "实时推送已连接" : "实时推送未连接（轮询中）"}</span>
-          <input className="w-48 rounded border border-slate-300 px-2 py-1" placeholder="访问令牌（可选）" defaultValue={token ?? ""}
-            onChange={(e) => { setToken(e.target.value); localStorage.setItem("home_care_token", e.target.value); }} />
+          <form className="flex items-center gap-1" onSubmit={submitToken}>
+            <input className="w-48 rounded border border-slate-300 px-2 py-1" placeholder="访问令牌（可选）" value={token}
+              onChange={(e) => setToken(e.target.value)} />
+            <button type="submit" disabled={authBusy} className="rounded border border-slate-400 px-2 py-1 hover:bg-slate-100">{authBusy ? "授权中" : "授权"}</button>
+          </form>
         </div>
       </header>
 
@@ -119,7 +214,7 @@ export default function FamilyPage() {
             {asking.map((a) => (
               <div key={a.alertId} className="rounded-xl bg-white px-4 py-2 text-lg">
                 {elders.find((x) => x.elderId === a.elderId)?.name ?? a.elderId}：{(a.items ?? []).join("、")}
-                <Countdown key={a.alertId + a.helpPhase} endsAt={a.countdownEndsAt} phase={a.helpPhase} />
+                <Countdown key={a.alertId + a.helpPhase} endsAt={a.countdownEndsAt} phase={a.helpPhase} now={clockNow} />
               </div>
             ))}
           </div>
@@ -218,14 +313,9 @@ export default function FamilyPage() {
   );
 }
 
-/** 拨号倒计时(秒), 按 endsAt 本地计时; 父组件用 key 让阶段变化时重新挂载, 初始值走 useState 初始化器 */
-function Countdown({ endsAt, phase }: { endsAt: string | null; phase: string | null }) {
-  const secondsLeft = useCallback(() => (endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - Date.now()) / 1000)) : null), [endsAt]);
-  const [left, setLeft] = useState<number | null>(() => (phase === "countdown" ? secondsLeft() : null));
-  useEffect(() => {
-    if (phase !== "countdown" || !endsAt) return;
-    const t = setInterval(() => setLeft(secondsLeft()), 250);
-    return () => clearInterval(t);
-  }, [endsAt, phase, secondsLeft]);
-  return left == null ? null : <span className="ml-3 rounded bg-red-600 px-2 py-0.5 text-xl font-bold text-white">{left} s 后拨号</span>;
+/** 拨号倒计时(秒): 一律按服务端时钟 now 与 countdownEndsAt 计算, 手动时钟下不会显示数天 */
+function Countdown({ endsAt, phase, now }: { endsAt: string | null; phase: string | null; now: string | null }) {
+  if (phase !== "countdown" || !endsAt || !now) return null;
+  const left = Math.max(0, Math.ceil((new Date(endsAt).getTime() - new Date(now).getTime()) / 1000));
+  return <span className="ml-3 rounded bg-red-600 px-2 py-0.5 text-xl font-bold text-white">{left} s 后拨号</span>;
 }

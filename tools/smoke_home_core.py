@@ -31,7 +31,12 @@ class Api:
             with urllib.request.urlopen(req, timeout=60) as res:
                 return json.load(res)
         except urllib.error.HTTPError as err:
-            return json.load(err)
+            with err:
+                try:
+                    payload = json.load(err)
+                except ValueError:  # 非 JSON 错误页(例如反向代理 502)
+                    return {"ok": False, "message": f"HTTP {err.code} {err.reason}"}
+                return payload if isinstance(payload, dict) else {"ok": False, "message": f"HTTP {err.code} 非对象响应"}
 
     def state(self) -> dict:
         return self.call("state")

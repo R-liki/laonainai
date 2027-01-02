@@ -100,10 +100,35 @@ def collides(q, mount, robot_pose) -> bool:
     for d, h in FINGER:
         c = [ee[0] + d * math.cos(pitch) * math.cos(q[0]), ee[1] + d * math.cos(pitch) * math.sin(q[0]), ee[2] - d * math.sin(pitch)]
         samples.append((c, h * abs(math.cos(pitch))))
+    # 线性 AABB 粗筛: 先比较整条臂采样点包围盒与茶几/躯干/托盘包围盒, 不相交直接判无碰撞。
+    # 保守(只用 >=/<= 包住详细判据的严格不等式), 不改变任何碰撞判定结果。
+    xs = [p[0] for p, _ in samples]
+    ys = [p[1] for p, _ in samples]
+    zs = [p[2] for p, _ in samples]
+    lows = [p[2] - half for p, half in samples]
+    x0, x1, y0, y1, z0, z1 = min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)
+    low0 = min(lows)
+    torso_hit = (x1 > torso["center"][0] - torso["size"][0] / 2 - LINK_HALF
+                 and x0 < torso["center"][0] + torso["size"][0] / 2 + LINK_HALF
+                 and y1 > torso["center"][1] - torso["size"][1] / 2 - LINK_HALF
+                 and y0 < torso["center"][1] + torso["size"][1] / 2 + LINK_HALF
+                 and z1 > torso["z"][0] and z0 < torso["z"][1])
+    tray_hit = (low0 < tray["height"]
+                and x1 > tray["center"][0] - tray["size_xy"][0] / 2
+                and x0 < tray["center"][0] + tray["size_xy"][0] / 2
+                and y1 > tray["center"][1] - tray["size_xy"][1] / 2
+                and y0 < tray["center"][1] + tray["size_xy"][1] / 2)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    wx_b = [robot_pose[0] + px * cy - py * sy for px in (x0, x1) for py in (y0, y1)]
+    wy_b = [robot_pose[1] + px * sy + py * cy for px in (x0, x1) for py in (y0, y1)]
+    table_hit = (low0 < table["height"] and max(wx_b) >= tx0 and min(wx_b) <= tx1
+                 and max(wy_b) >= ty0 and min(wy_b) <= ty1)
+    if not (torso_hit or tray_hit or table_hit):
+        return False
     for p, half in samples:
         low = p[2] - half
-        wx = robot_pose[0] + p[0] * math.cos(yaw) - p[1] * math.sin(yaw)
-        wy = robot_pose[1] + p[0] * math.sin(yaw) + p[1] * math.cos(yaw)
+        wx = robot_pose[0] + p[0] * cy - p[1] * sy
+        wy = robot_pose[1] + p[0] * sy + p[1] * cy
         if tx0 <= wx <= tx1 and ty0 <= wy <= ty1 and low < table["height"]:
             return True
         if (abs(p[0] - torso["center"][0]) < torso["size"][0] / 2 + LINK_HALF
@@ -269,8 +294,13 @@ def envelope(item, pose, mount, gate_m, gate_deg=3.0) -> float:
     return good / total
 
 
-def min_jerk_duration(a, b, vmax=0.8) -> float:
-    return round(max(0.6, 1.875 * max(abs(x - y) for x, y in zip(a, b)) / vmax), 2)
+# 与 home_care_bridge/arm_server_node.py 的 _move 节拍默认值对齐(V_MAX / SEGMENT_MIN_S / SEGMENT_SCALE)
+ARM_V_MAX = 0.6
+
+
+def min_jerk_duration(a, b, vmax=ARM_V_MAX, min_s=0.5, scale=1.5) -> float:
+    """单段轨迹时间: 与 arm_server_node.py 逐段停顿时长 max(0.5, 1.5 * Δq / 0.6) 一致。"""
+    return round(max(min_s, scale * max(abs(x - y) for x, y in zip(a, b)) / vmax), 2)
 
 
 def rnd(q):
@@ -345,14 +375,14 @@ def main() -> int:
         "arrival_envelope_remote": env,
     }
     (ROOT / "src/server/config").mkdir(parents=True, exist_ok=True)
-    (ROOT / "src/server/config/arm_presets.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    (ROOT / "src/server/config/arm_presets.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     out = ROOT / "home_care_ws/src/home_care_gazebo/config"
     out.mkdir(parents=True, exist_ok=True)
     yaml_doc = {"safe_pose": SAFE_POSE, "arm_mount_xyz": mount,
                 "joint_names": ["joint1", "joint2", "joint3", "joint4"],
                 "place_tray": result["place_tray"] or {}, **targets}
     (out / "fetch_targets.yaml").write_text(
-        "# 由 tools/arm_reachability.py 生成, 请勿手改。角度单位 rad。未在 Gazebo 实跑。\n" + L.to_yaml(yaml_doc))
+        "# 由 tools/arm_reachability.py 生成, 请勿手改。角度单位 rad。未在 Gazebo 实跑。\n" + L.to_yaml(yaml_doc), encoding="utf-8", newline="\n")
     return 0 if ok else 1
 
 

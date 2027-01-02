@@ -1,5 +1,5 @@
 // 外部命令 -> 引擎。语音只用于执行指令, 不作身份认证。
-import { DEFAULT_RULES, DEFAULT_SCHEDULES } from "./config";
+import { DEFAULT_RULES, DEFAULT_SCHEDULES, ELDER_IDS } from "./config";
 import { resolveEmergencyCall } from "./emergency";
 import type { Engine } from "./engine";
 import { ackAlert, closeAlert, escalate, processSample, raiseHelp, respondHelp, sendAlertNotice } from "./health";
@@ -17,11 +17,12 @@ export function initialState(run: number, mode: "realtime" | "manual", wall: num
   const [x, y, yaw] = waypoint("P0").pose;
   const monitor = (id: string): Monitor => ({ deviceId: id, elderId: id, state: "normal", abnormalSince: null, abnormalCount: 0, urgentSince: null, urgentCount: 0, normalCount: 0, issueCandidate: null, issueCount: 0, deviceIssue: null, lowBattery: false, activeAlertId: null, peakHr: null, minSpo2: null });
   const band = (id: string) => ({ deviceId: id, mode: "normal" as BandMode, source: "sim" as const, last: null, lastSampleAt: 0 });
+  const byElder = <T>(make: (id: string) => T): Record<string, T> => Object.fromEntries(ELDER_IDS.map((id) => [id, make(id)]));
   return {
     schema: STATE_VERSION, run, clock: { mode, now: mode === "manual" ? MANUAL_EPOCH : wall, wall }, rng: 20270101 + (run - 1) * 7919,
     seq: { task: 0, alert: 0, notif: 0, action: 0, call: 0 }, rules: structuredClone(DEFAULT_RULES),
     robot: { x, y, yaw, arm: "safe", holding: null, tray: null, battery: 90, estop: false, lowBatteryNotified: false, screen: { title: "待命", lines: [], alertId: null }, light: "blue", action: null, navMode: "sim" },
-    bracelets: { A01: band("A01"), A02: band("A02") }, monitors: { A01: monitor("A01"), A02: monitor("A02") },
+    bracelets: byElder(band), monitors: byElder(monitor),
     alerts: {}, emergencyCalls: {}, tasks: {}, activeTaskId: null,
     faults: { navFail: 0, detectFail: 0, graspFail: 0, arrivalErrorM: null, arrivalErrorDeg: null, arrivalErrorTimes: 0 },
     schedules: structuredClone(DEFAULT_SCHEDULES), firedSchedules: [], escalatedMeds: [], person: null,

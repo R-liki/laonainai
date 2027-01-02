@@ -13,7 +13,7 @@ export MAMBA_ROOT_PREFIX="$ROOT/mamba"
 [ -d "$ROOT/mamba/envs/hc" ] || "$ROOT/micromamba" create -y -n hc -c robostack-humble -c conda-forge \
   ros-humble-ros-base ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-gazebo-ros-pkgs ros-humble-gazebo-ros2-control \
   ros-humble-ros2-controllers ros-humble-robot-state-publisher ros-humble-slam-toolbox ros-humble-cv-bridge \
-  colcon-common-extensions compilers cmake ninja pytest
+  opencv py-opencv colcon-common-extensions compilers cmake ninja pytest
 cat > "$ROOT/env.sh" <<ENV
 export MAMBA_ROOT_PREFIX="$ROOT/mamba"
 eval "\$("$ROOT/micromamba" shell hook -s bash)"

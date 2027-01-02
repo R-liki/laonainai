@@ -3,9 +3,9 @@
 //   需要 → 立即通知 + 呼叫; 不需要 → declined(不联系, 机器人继续任务); 我没事 → confirmed;
 //   沉默 → ackTimeoutS 后进入拨号倒计时(helpCountdownS), 仍无回应 → 通知家属 + 拨打 120。
 import type { Engine } from "./engine";
-import { describeChannels, triggerEmergencyCall } from "./emergency";
+import { describeChannels, emitNotificationStatus, trackAlertNotification, triggerEmergencyCall } from "./emergency";
 import { describeLocation } from "./layout";
-import type { AckSource, Alert, CommandResult, DeviceIssue, Monitor, Sample, Severity } from "./types";
+import type { AckSource, Alert, CommandResult, DeviceIssue, EmergencyCall, Monitor, Sample, Severity } from "./types";
 
 const ISSUE_TEXT: Record<DeviceIssue, string> = { offline: "手环离线", not_worn: "手环未佩戴", invalid_data: "手环数据无效" };
 export const ELDER_SOURCES: AckSource[] = ["voice", "screen", "page"];
@@ -217,6 +217,7 @@ export function ensureEmergencyTask(e: Engine, a: Alert) {
 export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" | "emergency", title: string, extra: Record<string, unknown> = {}) {
   const help = a.type === "call_help";
   const who = a.elderId ?? "未指定";
+  const before = e.fx.length;
   e.notify({
     kind: `alert_${title}`, level, audience: "both", title: `${title} · ${who}`,
     body: help ? `收到呼叫帮助, 机器人位置 ${a.location}。机器人只通知, 不会前往处理。` : `${a.values.items.join("、")}; 心率 ${a.values.hr}, 血氧 ${a.values.spo2}%; 持续约 ${a.values.durationS} s。`,
@@ -229,6 +230,8 @@ export function sendAlertNotice(e: Engine, a: Alert, level: "info" | "warning" |
       ...extra,
     },
   });
+  // 记下本次实际创建的通知(60 s 去重跳过时不会新增 notification 效果), 处理告警时按 notificationId 更新状态
+  for (const f of e.fx.slice(before)) if (f.t === "notification") trackAlertNotification(a, f.n.kind, f.n.id);
 }
 
 export function escalate(e: Engine, a: Alert, reason: string) {
@@ -244,8 +247,8 @@ export function escalate(e: Engine, a: Alert, reason: string) {
   else if (reason === "no_response" && e.s.rules.call120OnSilence && a.type === "vital_abnormal") call = triggerEmergencyCall(e, a, "silent", ["family", "120"], "老人未回应");
   sendAlertNotice(e, a, "emergency", reason === "still_abnormal_after_confirm" ? "确认后仍持续异常" : reason === "elder_unwell" ? "老人表示不舒服" : reason === "elder_requested" ? "老人要求联系家属并拨打 120" : "健康异常未确认", call ? { emergencyCallId: call.id, channels: call.channels, callTrigger: call.trigger } : {});
   if (call) {
-    e.screen(`已通知家里人 · 正在拨打 120`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
-    e.say(call.trigger === "accepted" ? "好的, 正在为您呼叫家里人和拨打急救电话。" : "已为您呼叫家里人, 正在为您拨打急救电话。", "urgent");
+    e.screen(`已${describeChannels(call.channels)}`, [`${a.elderId}: ${a.values.items.join("、")}`, "家属端可取消呼叫或标记已处理"], a.id);
+    e.say(call.trigger === "accepted" ? `好的, 正在为您${describeChannels(call.channels, true)}。` : `已为您${describeChannels(call.channels, true)}。`, "urgent");
   } else e.say("我已经通知家属和护理端。", "urgent");
 }
 
@@ -295,7 +298,7 @@ export function ackAlert(e: Engine, alertId: string, source: AckSource, then: "r
     a.ackedAt ??= e.now;
     a.ackSource = source;
     e.alertChanged(a, "handled_by_caregiver", { source });
-    e.fx.push({ t: "notificationStatus", relatedId: a.id, status: "handled" });
+    emitNotificationStatus(e, a);
     if (a.type === "call_help") closeAlert(e, a, "closed", "护理端已处理");
   }
   if (then === "cancel") e.cancelNonEmergency("告警处理后按要求取消");
@@ -319,8 +322,9 @@ export function raiseHelp(e: Engine, elderId: string | null, note: string, call1
   e.alertChanged(a, "created", { note });
   sendAlertNotice(e, a, "emergency", "呼叫帮助");
   // 老人主动呼叫 = 明确需要帮助: 记一条呼叫记录(默认只通知家属; 明确要求打 120 的才含 120)
-  triggerEmergencyCall(e, a, "accepted", call120 ? ["family", "120"] : ["family"], note);
-  e.say("好的, 已经帮您通知家属和护理端。", "urgent");
+  const channels: EmergencyCall["channels"] = call120 ? ["family", "120"] : ["family"];
+  triggerEmergencyCall(e, a, "accepted", channels, note);
+  e.say(`好的, 已经帮您${describeChannels(channels, true)}。`, "urgent");
   ensureEmergencyTask(e, a);
   return { ok: true, message: "已通知家属/护理端", alertId: a.id };
 }

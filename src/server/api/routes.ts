@@ -1,21 +1,25 @@
 // HTTP 路由表(文档 §5.4 的契约 + 扩展)。所有响应都带 ok; 失败带 message 与 code。
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { db } from "@/db";
+import * as T from "@/db/schema";
 import presets from "../config/arm_presets.json";
 import * as C from "../core/commands";
 import { BAND_MODES } from "../core/bracelet";
-import { PRIVACY_NOTICE } from "../core/config";
+import { ELDER_IDS, PRIVACY_NOTICE } from "../core/config";
 import { ackAlert } from "../core/health";
 import { resolveEmergencyCall } from "../core/emergency";
+import { STEP_MS } from "../core/engine";
 import { graspable, itemMotion, solvePlace } from "../core/kinematics";
 import { detectedItem, LAYOUT } from "../core/layout";
 import { findPath } from "../core/nav";
 import { ackMed } from "../core/tasks/medication";
 import { confirmFetch, itemTaken } from "../core/tasks/fetch";
 import type { BandMode, CommandResult, EngineState } from "../core/types";
-import { patrolJson, resetAll, withEngine } from "../store";
+import { parseState, patrolJson, readState, resetAll, withEngine } from "../store";
 import * as Q from "./queries";
 
-export interface Ctx { params: string[]; query: URLSearchParams; body: unknown }
+export interface Ctx { params: string[]; query: URLSearchParams; body: unknown; req: Request }
 export interface Route { method: "GET" | "POST" | "PATCH" | "PUT"; path: string; help: string; run: (c: Ctx) => Promise<Response> }
 
 const STATUS: Record<string, number> = { echo: 409, invalid: 400, privacy: 400, not_found: 404, conflict: 409, stale: 409, ambiguous: 409, unsupported: 422, unknown_intent: 422 };
@@ -23,8 +27,17 @@ export const send = (r: CommandResult) => Response.json(r, { status: r.ok ? 200 
 export const fail = (status: number, code: string, message: string) => Response.json({ ok: false, code, message }, { status });
 const ndjson = (rows: unknown[]) => new Response(rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""), { headers: { "content-type": "application/x-ndjson; charset=utf-8" } });
 
+/** 严格解析 ?after=: 缺省返回 null; 合法非负安全整数返回数值; 负数/小数/科学计数/Infinity/超安全整数等返回 undefined。 */
+function parseAfter(raw: string | null): number | null | undefined {
+  if (raw === null) return null;
+  if (!/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : undefined;
+}
+
 const command = async (fn: Parameters<typeof withEngine<CommandResult>>[0]) => send((await withEngine(fn)).result);
-const current = async (): Promise<EngineState> => (await withEngine(() => null)).state;
+// 只读走 readState(不进引擎事务/不推进时钟); 仅当首次启动或状态结构不兼容时才回退 withEngine 做迁移初始化
+const current = async (): Promise<EngineState> => (await readState()) ?? (await withEngine(() => null)).state;
 const runOf = async (q: URLSearchParams) => (q.get("run") === "all" ? null : (await current()).run);
 
 /** zod 校验后再执行; 字段错误返回 ok:false + 原因。 */
@@ -36,7 +49,75 @@ function body<S extends z.ZodType>(schema: S, fn: (v: z.output<S>) => Promise<Re
   };
 }
 
-const elderId = z.enum(["A01", "A02"]);
+// 单进程共享 SSE 轮询器: 定时器每 800 ms 共享读一次 engine_state.run, 但每个连接持有独立游标并各自分批补发;
+// 慢客户端(如 after=0 或长期落后)只影响自己, 不会把其他连接钉在旧游标上, 也不阻塞彼此的补发循环。
+const SSE_TYPES = new Set(["alert", "emergency_call", "notification", "say", "task"]);
+const SSE_POLL_MS = 800;
+const SSE_BATCH = 300;
+interface SseClient { after: number; busy: boolean; push: (frame: string) => void; close: () => void }
+const sseClients = new Set<SseClient>();
+let sseTimer: ReturnType<typeof setInterval> | null = null;
+let ssePollBusy = false;
+
+function sseAdd(client: SseClient) {
+  sseClients.add(client);
+  if (!sseTimer) sseTimer = setInterval(() => void ssePoll(), SSE_POLL_MS);
+}
+
+function sseCleanup(client: SseClient) {
+  client.close(); // 幂等: cancel() 与 req.signal abort 都会显式 close
+  if (!sseClients.delete(client)) return;
+  if (!sseClients.size && sseTimer) { clearInterval(sseTimer); sseTimer = null; }
+}
+
+const sseFrame = (ev: { id: number; ts: unknown; type: string; payload: unknown }) =>
+  SSE_TYPES.has(ev.type)
+    ? `id: ${ev.id}\nevent: ${ev.type}\ndata: ${JSON.stringify({ id: ev.id, ts: ev.ts, type: ev.type, payload: ev.payload })}\n\n`
+    : null;
+
+/** 单客户端从自身游标开始分批(每批 SSE_BATCH)补齐, 直到追平; busy 防止同一连接重入。 */
+async function sseDrain(client: SseClient, run: number) {
+  if (client.busy) return;
+  client.busy = true;
+  try {
+    for (;;) {
+      if (!sseClients.has(client)) return;
+      const items = await Q.listEvents(run, client.after, SSE_BATCH);
+      if (!sseClients.has(client)) return;
+      for (const ev of items) {
+        if (ev.id <= client.after) continue;
+        client.after = ev.id;
+        const frame = sseFrame(ev);
+        if (frame) client.push(frame);
+        if (!sseClients.has(client)) return;
+      }
+      if (items.length < SSE_BATCH) return;
+    }
+  } catch (err) {
+    console.error("[home-care sse]", err);
+  } finally {
+    client.busy = false;
+  }
+}
+
+async function ssePoll() {
+  if (ssePollBusy) return;
+  ssePollBusy = true;
+  try {
+    // 只读当前 run(不进引擎事务); reset 后 run 变化会在下一轮自动生效
+    const [row] = await db.select({ state: T.engineState.state }).from(T.engineState).where(eq(T.engineState.id, 1)).limit(1);
+    const run = parseState(row?.state)?.run;
+    if (typeof run !== "number") return;
+    for (const client of sseClients) void sseDrain(client, run);
+  } catch (err) {
+    console.error("[home-care sse]", err);
+  } finally {
+    ssePollBusy = false;
+  }
+}
+
+// ELDER_IDS 由 LAYOUT.elders 派生(运行期 string[]), 转成非空元组以满足 z.enum 的类型要求
+const elderId = z.enum(ELDER_IDS as [string, ...string[]]);
 const source = z.enum(["voice", "screen", "page", "family", "caregiver"]);
 const MODES: (BandMode | "recover")[] = [...BAND_MODES, "recover"];
 const band = z.strictObject({ mode: z.enum(MODES as [BandMode | "recover"]), device_id: elderId.optional(), elder_id: elderId.optional() });
@@ -108,33 +189,45 @@ export const routes: Route[] = [
   } },
   { method: "GET", path: "vitals", help: "手环读数 (?device_id&limit)", run: async (c) => { const limit = Math.min(Math.max(Number(c.query.get("limit")) || 100, 1), 1000); return Response.json({ ok: true, items: await Q.listVitals((await current()).run, c.query.get("device_id"), limit) }); } },
   { method: "GET", path: "events", help: "事件流(增量) ?after=<id>&type=say", run: async (c) => {
-    const after = Number(c.query.get("after")) || 0;
+    const parsedAfter = parseAfter(c.query.get("after"));
+    if (parsedAfter === undefined) return fail(400, "invalid", "after 必须是非负安全整数");
+    const after = parsedAfter ?? 0;
     const limit = Math.min(Math.max(Number(c.query.get("limit")) || 200, 1), 1000);
     const items = await Q.listEvents((await current()).run, after, limit, c.query.get("type") ?? undefined);
     return Response.json({ ok: true, items, next: items.at(-1)?.id ?? after });
   } },
   { method: "GET", path: "events/stream", help: "SSE 实时推送: alert / emergency_call / notification / say / task 事件 (?after=<id>)", run: async (c) => {
+    const parsedAfter = parseAfter(c.query.get("after"));
+    // 非法 after(负数/小数/Infinity/超安全整数等)夹到 0: 绝不把非有限或非整数传给 SQL; 仅本连接从头补齐, 不影响其他连接
+    const initialAfter = parsedAfter ?? 0;
     const encoder = new TextEncoder();
-    const types = new Set(["alert", "emergency_call", "notification", "say", "task"]);
-    let after = Number(c.query.get("after")) || 0;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        const push = (s: string) => { try { controller.enqueue(encoder.encode(s)); } catch { /* 客户端已断开 */ } };
-        push(": connected\n\n");
-        // 轮询事件表(所有改动都先落库), 比进程内广播简单, 也和"引擎在行锁里推进"的架构一致
-        timer = setInterval(async () => {
-          try {
-            const { state } = await withEngine(() => null);
-            const items = await Q.listEvents(state.run, after, 300);
-            for (const ev of items) {
-              if (types.has(ev.type)) push(`id: ${ev.id}\nevent: ${ev.type}\ndata: ${JSON.stringify({ id: ev.id, ts: ev.ts, type: ev.type, payload: ev.payload })}\n\n`);
-            }
-            if (items.length) after = items.at(-1)!.id;
-          } catch { /* 下一轮重试 */ }
-        }, 800);
+    let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+    let closed = false;
+    const onAbort = () => sseCleanup(client);
+    const client: SseClient = {
+      after: initialAfter,
+      busy: false,
+      push: (frame) => {
+        if (closed || !controller) return;
+        try { controller.enqueue(encoder.encode(frame)); }
+        catch { sseCleanup(client); }
       },
-      cancel() { if (timer) clearInterval(timer); },
+      close: () => {
+        if (closed) return;
+        closed = true;
+        c.req.signal.removeEventListener("abort", onAbort);
+        try { controller?.close(); } catch { /* 客户端已断开 */ }
+      },
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctl) {
+        controller = ctl;
+        client.push(": connected\n\n");
+        if (c.req.signal.aborted) { sseCleanup(client); return; }
+        c.req.signal.addEventListener("abort", onAbort, { once: true });
+        sseAdd(client);
+      },
+      cancel() { sseCleanup(client); },
     });
     return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } });
   } },
@@ -144,14 +237,15 @@ export const routes: Route[] = [
   { method: "GET", path: "metrics", help: "实测指标(仿真), 无样本写待测", run: async (c) => Response.json(await Q.metrics(await runOf(c.query))) },
 
   { method: "POST", path: "reset", help: "{keep_history?, clock?: realtime|manual}", run: body(z.strictObject({ keep_history: z.boolean().default(false), clock: z.enum(["realtime", "manual"]).default("realtime") }), async (v) => { const s = await resetAll({ keepHistory: v.keep_history, clock: v.clock }); return send({ ok: true, message: "已重置", run: s.run, clock: s.clock.mode }); }) },
-  { method: "POST", path: "sim/band", help: "{mode, device_id?} 模拟手环", run: body(band, (v) => command((e) => C.setBand(e, v.mode, v.device_id ?? v.elder_id ?? "A01"))) },
+  { method: "POST", path: "sim/band", help: "{mode, device_id?} 模拟手环", run: body(band, (v) => command((e) => C.setBand(e, v.mode, v.device_id ?? v.elder_id ?? ELDER_IDS[0]))) },
   { method: "POST", path: "sim/fault", help: "注入 nav/detect/grasp 失败与到位误差", run: body(z.strictObject({ nav_fail: z.number().int().min(0).max(10).optional(), detect_fail: z.number().int().min(0).max(10).optional(), grasp_fail: z.number().int().min(0).max(10).optional(), arrival_error_m: z.number().min(0).max(0.3).optional(), arrival_error_deg: z.number().min(-15).max(15).optional(), arrival_error_times: z.number().int().min(1).max(10).optional() }), (v) => command((e) => C.setFaults(e, {
     ...(v.nav_fail != null && { navFail: v.nav_fail }), ...(v.detect_fail != null && { detectFail: v.detect_fail }), ...(v.grasp_fail != null && { graspFail: v.grasp_fail }),
     ...(v.arrival_error_m != null && { arrivalErrorM: v.arrival_error_m }), ...(v.arrival_error_deg != null && { arrivalErrorDeg: v.arrival_error_deg }), ...(v.arrival_error_times != null && { arrivalErrorTimes: v.arrival_error_times }),
   }))) },
   { method: "POST", path: "sim/step", help: "{seconds} 手动时钟推进(需 reset clock=manual)", run: body(z.strictObject({ seconds: z.number().min(0.5).max(600) }), (v) => command((e) => {
     if (e.s.clock.mode !== "manual") return { ok: false, code: "conflict", message: "仅手动时钟模式可步进, 先 POST /api/reset {\"clock\":\"manual\"}" };
-    e.advance(e.now + v.seconds * 1000);
+    // 传精确步长(≤0.5 s), 让不足 500 ms 的余量也被推进而不是被丢弃
+    e.advance(e.now + v.seconds * 1000, Math.max(1, Math.min(v.seconds * 1000, STEP_MS)));
     return { ok: true, message: "已推进", now: new Date(e.now).toISOString() };
   })) },
   { method: "POST", path: "bracelet/ingest", help: "外部手环数据(BLE 适配器预留)", run: body(z.strictObject({ device_id: elderId, hr: z.number().min(0).max(300).nullable(), spo2: z.number().min(0).max(100).nullable(), battery: z.number().min(0).max(100), link_state: z.enum(["online", "offline"]).default("online"), wearing: z.boolean().default(true) }), (v) => command((e) => C.ingestSample(e, { deviceId: v.device_id, hr: v.hr, spo2: v.spo2, battery: v.battery, link: v.link_state, wearing: v.wearing }))) },

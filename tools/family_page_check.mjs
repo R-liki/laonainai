@@ -5,6 +5,9 @@
 //   node tools/family_page_check.mjs --base http://127.0.0.1:3000 --out docs/evidence
 // 每幕前会 reset(清空业务数据), 用实时时钟跑。截图 shot_family_*.png 写到 --out,
 // 时延 = 页面横幅出现时刻(浏览器 MutationObserver) - 记录产生时刻(服务端墙钟); 浏览器与服务同机, 墙钟一致。
+// 若服务端启用了局域网访问令牌(HOME_CARE_API_TOKEN), 脚本读取同名环境变量:
+//   api() 请求带 x-api-key; 浏览器页通过同源 POST /api/auth 换取 HttpOnly cookie 后再加载 /family(SSE 自动携带)。
+//   未设置该环境变量时行为与原来一致。
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +18,7 @@ const BASE = opt("base", "http://127.0.0.1:3000").replace(/\/$/, "");
 const OUT = opt("out", "docs/evidence");
 const PORT = Number(opt("port", "4447"));
 const HEADLESS = opt("headless", "true") !== "false";
+const TOKEN = process.env.HOME_CARE_API_TOKEN ?? "";
 const DRIVER = ["firefox.geckodriver", "geckodriver"].find((d) => existsSync(`/snap/bin/${d}`)) ?? "geckodriver";
 const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
 const ASKING = "机器人正在询问老人是否需要联系家属";
@@ -88,11 +92,26 @@ async function shot(name, scrollSel = "") {
 
 async function api(path, body) {
   const res = await fetch(`${BASE}/api/${path}`, {
-    method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", ...(TOKEN ? { "x-api-key": TOKEN } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await res.json();
   if (!j.ok) throw new Error(`${path}: ${j.message ?? JSON.stringify(j)}`);
   return j;
+}
+
+// 在页面同源上下文执行 POST /api/auth, 让浏览器保存 HttpOnly cookie(供 fetch 与 EventSource 携带)
+async function authenticateBrowser() {
+  if (!TOKEN) return;
+  const r = await evaluate(async (token) => {
+    const res = await fetch("/api/auth", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }), credentials: "same-origin",
+    });
+    const j = await res.json().catch(() => ({}));
+    return { ok: res.ok && !!j.ok, status: res.status, message: j.message ?? "" };
+  }, TOKEN);
+  if (!r?.ok) throw new Error(`浏览器 /api/auth 授权失败: HTTP ${r?.status ?? "?"} ${r?.message ?? ""}`);
 }
 
 // 页面里记录横幅首次出现时刻
@@ -143,6 +162,10 @@ async function main() {
   await wd("POST", "/timeouts", { script: 120_000, pageLoad: 60_000 });
   await wd("POST", "/window/rect", { width: 1280, height: 1500 });
   await wd("POST", "/url", { url: `${BASE}/family` });
+  if (TOKEN) {
+    await authenticateBrowser();
+    await wd("POST", "/url", { url: `${BASE}/family` }); // 带 cookie 重新加载, 页面首轮请求即可鉴权并建立 SSE
+  }
   await installMarks();
   const sse = await waitText("实时推送已连接", 15_000);
   const idle = await waitText("状态：正常", 15_000);

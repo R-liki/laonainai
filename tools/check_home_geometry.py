@@ -2,12 +2,111 @@
 from __future__ import annotations
 
 import heapq
+import json
 import math
 import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
+import generate_home_map as G
 import home_layout as L
 
 RES = 0.05
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "src/server/config"
+PKG_DIR = Path(__file__).resolve().parents[1] / "home_care_ws/src/home_care_gazebo"
+
+
+def check_exported_configs(check) -> None:
+    """纯校验: home_layout.py 真源导出的 home_layout.json 与 arm_presets.json 关键参数一致。"""
+    layout_path, presets_path = CONFIG_DIR / "home_layout.json", CONFIG_DIR / "arm_presets.json"
+    if not (layout_path.exists() and presets_path.exists()):
+        check(False, "后端配置 home_layout.json / arm_presets.json 存在")
+        return
+    layout, presets = json.loads(layout_path.read_text(encoding="utf-8")), json.loads(presets_path.read_text(encoding="utf-8"))
+    check(layout["robot"]["arm"]["mount"] == presets["arm_mount"], f"臂座安装点一致: {presets['arm_mount']}")
+    gripper_max = presets["kinematics"]["gripper_max_m"]
+    layout_items = {it["id"]: it for it in layout["items"]}
+    for iid, p in presets["items"].items():
+        src = layout_items.get(iid)
+        ok = (src is not None
+              and src["pose"] == p["table_pose_world"]
+              and src["yaw_deg"] == p["item_yaw_deg"]
+              and p["gripper_open_m"] == gripper_max
+              and 0 < p["gripper_close_m"] <= gripper_max)
+        check(ok, f"物品 {iid} 预设与真源位姿/朝向/夹爪行程一致")
+
+
+def check_static_artifacts(check) -> None:
+    """纯静态校验: world actor 皮肤 URI / URDF 相机分辨率 / safe_pose / nav2 footprint / home.pgm P5 头。"""
+    world_path = PKG_DIR / "worlds/home.world"
+    urdf_path = PKG_DIR / "urdf/home_robot_single_arm.urdf"
+    nav_path = PKG_DIR / "config/nav2_params.yaml"
+    items_path = PKG_DIR / "config/items.json"
+    pgm_path = PKG_DIR / "maps/home.pgm"
+    presets_path = CONFIG_DIR / "arm_presets.json"
+    expected_uri = L.ACTOR_SKIN  # 真源 model://elder_actor/walk.dae (start_all.sh 首次启动前从 gazebo media 复制)
+    nav_inflation = 0.30
+
+    # 1) Gazebo actor 皮肤/动画 URI 必须是 model://elder_actor/walk.dae(不用 file://)
+    if world_path.exists():
+        root = ET.fromstring(world_path.read_text(encoding="utf-8"))
+        skin_files = [(el.text or "") for el in root.findall(".//actor/skin/filename")]
+        anim_files = [(el.text or "") for el in root.findall(".//actor/animation/filename")]
+        check(bool(skin_files) and all(f == expected_uri for f in skin_files), f"world actor skin URI 为 {expected_uri}")
+        check(bool(anim_files) and all(f == expected_uri for f in anim_files), f"world actor animation URI 为 {expected_uri}")
+        check(bool(skin_files) and all(f.startswith("model://") for f in skin_files + anim_files) and not any(f.startswith("file://") for f in skin_files + anim_files),
+              "world actor skin/animation 使用 model:// URI(未使用 file://)")
+    else:
+        check(False, "worlds/home.world 存在")
+
+    # 2) URDF 相机图像宽高与真源一致
+    if urdf_path.exists():
+        root = ET.fromstring(urdf_path.read_text(encoding="utf-8"))
+        img = root.find(".//sensor[@type='camera']/camera/image")
+        w = img.findtext("width") if img is not None else None
+        h = img.findtext("height") if img is not None else None
+        cam = L.ROBOT["camera"]
+        check(w == str(cam["width"]) and h == str(cam["height"]), f"URDF 相机分辨率 {w}x{h} == 真源 {cam['width']}x{cam['height']}")
+    else:
+        check(False, "URDF home_robot_single_arm.urdf 存在")
+
+    # 3) safe_pose 存在且 ROS items.json 与 arm_presets.json 一致
+    presets = json.loads(presets_path.read_text(encoding="utf-8")) if presets_path.exists() else {}
+    safe = presets.get("safe_pose")
+    ok_safe = isinstance(safe, list) and len(safe) == 4 and all(isinstance(v, (int, float)) for v in safe)
+    check(ok_safe, "arm_presets.json 含 4 关节 safe_pose")
+    if items_path.exists():
+        ros_items = json.loads(items_path.read_text(encoding="utf-8"))
+        check(ok_safe and ros_items.get("safe_pose") == safe, "ROS config/items.json safe_pose 与 arm_presets.json 一致")
+    else:
+        check(False, "ROS config/items.json 存在")
+
+    # 4) nav2 两处 costmap footprint 与真源凸包一致, 两处膨胀半径为 0.30
+    if nav_path.exists():
+        nav_text = nav_path.read_text(encoding="utf-8")
+        hull = [[round(x, 3), round(y, 3)] for x, y in L.convex_hull(L.footprint_points())]
+        expected_line = f'footprint: "{hull}"'
+        lines = [ln.strip() for ln in nav_text.splitlines() if ln.strip().startswith("footprint:")]
+        check(len(lines) == 2 and all(ln == expected_line for ln in lines), f"nav2_params.yaml 两处 footprint 与真源凸包一致: {hull}")
+        infl = [ln.strip().split()[-1] for ln in nav_text.splitlines() if ln.strip().startswith("inflation_radius:")]
+        check(len(infl) == 2 and all(v == f"{nav_inflation:.2f}" for v in infl), f"nav2_params.yaml 两处 inflation_radius == {nav_inflation:.2f} (实际 {infl})")
+    else:
+        check(False, "nav2_params.yaml 存在")
+
+    # 5) home.pgm 必须是 P5 二进制头, 尺寸/像素数与真源地图一致
+    if pgm_path.exists():
+        raw = pgm_path.read_bytes()
+        hdr = raw[:64].split(b"\n", 3)
+        nx, ny = round((L.ROOM["width"] + 2 * G.MARGIN) / G.RES), round((L.ROOM["depth"] + 2 * G.MARGIN) / G.RES)
+        header_len = len(b"\n".join(hdr[:3])) + 1 if len(hdr) == 4 else 0
+        body_len = len(raw) - header_len
+        ok = (len(hdr) == 4 and hdr[0] == b"P5" and hdr[2] == b"255"
+              and hdr[1].split() == [str(nx).encode(), str(ny).encode()]
+              and body_len == nx * ny)
+        hdr_repr = b"\n".join(hdr[:3]).decode("ascii", "replace").replace("\n", "\\n") if len(hdr) == 4 else "?"
+        check(ok, f"home.pgm P5 头 ({hdr_repr}) 尺寸 {nx}x{ny}, 像素字节 {body_len}")
+    else:
+        check(False, "maps/home.pgm 存在")
 
 
 def rect_dist(x: float, y: float, box) -> float:
@@ -165,6 +264,10 @@ def main() -> int:
 
     p1, remote = L.waypoint("P1")["pose"], L.ITEMS[0]["pose"]
     print(f"[INFO] P1→遥控器水平距离 {math.hypot(remote[0] - p1[0], remote[1] - p1[1]):.3f} m")
+
+    check_exported_configs(check)
+    check_static_artifacts(check)
+
     print(f"\n结果: {'全部通过' if not failures else f'{len(failures)} 项失败'}")
     return 1 if failures else 0
 

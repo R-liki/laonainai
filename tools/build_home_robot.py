@@ -201,7 +201,7 @@ def stability() -> bool:
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     for body, parts in (("base_only", base() + plugins()), ("single_arm", base() + arm_and_tray() + plugins())):
-        (OUT / f"home_robot_{body}.urdf").write_text("<?xml version='1.0'?>\n<robot name='home_robot'>\n" + parts + "</robot>\n")
+        (OUT / f"home_robot_{body}.urdf").write_text("<?xml version='1.0'?>\n<robot name='home_robot'>\n" + parts + "</robot>\n", encoding="utf-8", newline="\n")
     print(f"urdf -> {OUT}")
     return 0 if stability() else 1
 

@@ -1,4 +1,5 @@
 // 演示参数默认值(文档 §5.6)。仅为演示阈值, 不是医学标准。
+import { LAYOUT } from "./layout";
 import type { MedSchedule, Rules } from "./types";
 
 export const DEFAULT_RULES: Rules = {
@@ -29,17 +30,23 @@ export const DEFAULT_RULES: Rules = {
   call120OnSilence: true,
 };
 
-export const ELDER_IDS = ["A01", "A02"] as const;
+// 老人编号统一从布局(单一数据源)派生并按编号排序; 其他模块(路由/查询/引擎初始状态)都从这里引用。
+export const ELDER_IDS: string[] = LAYOUT.elders.map((e) => e.id).sort();
+
+const ELDER_NAMES: Record<string, string> = { A01: "张奶奶", A02: "李爷爷" };
 
 /** 编号 ↔ 称呼 映射, 只写入独立的 identity schema, 不进业务表与日志。 */
-export const IDENTITY_SEED = [
-  { elderId: "A01", displayName: "张奶奶", familyContact: "子女端(演示)" },
-  { elderId: "A02", displayName: "李爷爷", familyContact: "子女端(演示)" },
-];
+export const IDENTITY_SEED = ELDER_IDS.map((elderId) => ({
+  elderId,
+  displayName: ELDER_NAMES[elderId] ?? elderId,
+  familyContact: "子女端(演示)",
+}));
+
+const elderInRoom = (room: string): string => LAYOUT.elders.find((e) => e.room === room)?.id ?? ELDER_IDS[0];
 
 export const DEFAULT_SCHEDULES: MedSchedule[] = [
-  { id: "med-a02-0800", elderId: "A02", time: "08:00", medName: "早餐后的药(模拟)", slot: "1号槽", color: "蓝色", waypointId: "P3", enabled: true },
-  { id: "med-a01-1230", elderId: "A01", time: "12:30", medName: "午餐后的药(模拟)", slot: "2号槽", color: "黄色", waypointId: "P2", enabled: true },
+  { id: `med-${elderInRoom("bedroom").toLowerCase()}-0800`, elderId: elderInRoom("bedroom"), time: "08:00", medName: "早餐后的药(模拟)", slot: "1号槽", color: "蓝色", waypointId: "P3", enabled: true },
+  { id: `med-${elderInRoom("living").toLowerCase()}-1230`, elderId: elderInRoom("living"), time: "12:30", medName: "午餐后的药(模拟)", slot: "2号槽", color: "黄色", waypointId: "P2", enabled: true },
 ];
 
 export const TZ_OFFSET_MIN = 8 * 60; // Asia/Shanghai

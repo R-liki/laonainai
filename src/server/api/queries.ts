@@ -1,10 +1,23 @@
 // 只读查询与指标。指标只来自数据库里的实际记录, 没有样本就写"待测"。
 import { and, asc, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db";
 import * as T from "@/db/schema";
-import { DISCLAIMER } from "../core/config";
+import { DISCLAIMER, ELDER_IDS } from "../core/config";
 import { describeLocation } from "../core/layout";
 import type { EngineState, PatrolReport } from "../core/types";
+
+// DB jsonb 列的运行时校验: 结构不兼容时返回 null / 过滤掉, 不做不安全的类型断言。
+const patrolReportCheck = z.looseObject({
+  id: z.string(), taskId: z.string(), status: z.enum(["done", "cancelled", "failed"]), source: z.enum(["sim", "external"]),
+  startedAt: z.number(), endedAt: z.number(), durationS: z.number(),
+  lapsRequested: z.number(), lapsCompleted: z.number(), targets: z.number(), arrivals: z.number(),
+  avgArrivalErrorM: z.number().nullable(), failedPoints: z.array(z.string()), retries: z.number(),
+  braceletOnlineRate: z.number().nullable(),
+  abnormalEvents: z.array(z.looseObject({ ts: z.number(), waypointId: z.string(), eventCode: z.string() })),
+  interrupted: z.number(), resumed: z.number(),
+});
+const latencyPayloadCheck = z.looseObject({ latencyMs: z.number() });
 
 export async function identityMap(): Promise<Record<string, string>> {
   const rows = await db.select().from(T.elderIdentity);
@@ -103,7 +116,9 @@ export async function markRead(id: string) {
 
 export async function reportById(id: string): Promise<PatrolReport | null> {
   const [row] = await db.select().from(T.patrolReports).where(eq(T.patrolReports.id, id));
-  return row ? (row.report as PatrolReport) : null;
+  if (!row) return null;
+  const parsed = patrolReportCheck.safeParse(row.report);
+  return parsed.success ? (row.report as PatrolReport) : null;
 }
 
 export function reportMarkdown(r: PatrolReport): string {
@@ -124,7 +139,7 @@ export function reportMarkdown(r: PatrolReport): string {
 /** 子女端当日摘要: 只汇总本轮数据库记录, 只含编号。 */
 export async function familySummary(run: number) {
   const [alertRows, medRows, noteRows, reportRows, taskRows] = await Promise.all([listAlerts(run), listMedLogs(run), listNotifications(run), listReports(run), listTasks(run)]);
-  const elders = ["A01", "A02"].map((id) => {
+  const elders = ELDER_IDS.map((id) => {
     const meds = medRows.filter((m) => m.elderId === id);
     const vital = alertRows.filter((a) => a.elderId === id && a.type === "vital_abnormal");
     const taken = meds.filter((m) => m.ackedAt && m.state !== "refused").length;
@@ -158,7 +173,10 @@ export async function metrics(run: number | null) {
   const ofKind = (k: string) => taskRows.filter((t) => t.kind === k && ["done", "failed", "cancelled"].includes(t.state));
   const fetches = ofKind("fetch");
   const errs = patrolRows.map((r) => r.arrivalErrorM).filter((v): v is number => v != null);
-  const latencies = stopRows.map((r) => (r.payload as { latencyMs: number }).latencyMs);
+  const latencies = stopRows.flatMap((r) => {
+    const p = latencyPayloadCheck.safeParse(r.payload);
+    return p.success ? [p.data.latencyMs] : [];
+  });
   const vital = alertRows.filter((a) => a.type === "vital_abnormal");
   return {
     ok: true,

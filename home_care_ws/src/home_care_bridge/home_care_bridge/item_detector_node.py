@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -18,6 +19,34 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from . import topics
 from .marker_math import item_pose
+
+DEFAULT_ITEMS_FILE = Path(__file__).resolve().parents[2] / "home_care_gazebo/config/items.json"
+_ENCODINGS = {
+    "rgb8": (3, cv2.COLOR_RGB2GRAY),
+    "bgr8": (3, cv2.COLOR_BGR2GRAY),
+    "rgba8": (4, cv2.COLOR_RGBA2GRAY),
+    "bgra8": (4, cv2.COLOR_BGRA2GRAY),
+    "mono8": (1, None),
+}
+
+
+def image_to_gray(msg) -> "np.ndarray | None":
+    """按实际 encoding / 通道数 / 行跨度 step 解码成 uint8 灰度图; 不支持或数据不足返回 None。"""
+    spec = _ENCODINGS.get(str(msg.encoding).lower())
+    if spec is None or msg.width <= 0 or msg.height <= 0:
+        return None
+    channels, code = spec
+    row_bytes = msg.width * channels
+    if msg.step < row_bytes:
+        return None
+    buf = np.frombuffer(msg.data, dtype=np.uint8)
+    if buf.size < msg.step * msg.height:
+        return None
+    rows = buf[: msg.height * msg.step].reshape(msg.height, msg.step)
+    if channels == 1:
+        return np.ascontiguousarray(rows[:, :row_bytes])
+    pixels = np.ascontiguousarray(rows[:, :row_bytes].reshape(msg.height, msg.width, channels))
+    return cv2.cvtColor(pixels, code)
 
 
 class _ArucoCompat:
@@ -41,8 +70,11 @@ class _ArucoCompat:
 class ItemDetector(Node):
     def __init__(self):
         super().__init__("item_detector")
-        self.declare_parameter("items_file", "")
-        with open(self.get_parameter("items_file").value, encoding="utf-8") as f:
+        self.declare_parameter("items_file", str(DEFAULT_ITEMS_FILE))
+        items_file = Path(self.get_parameter("items_file").value)
+        if not items_file.is_file():
+            raise FileNotFoundError(f"items_file 不存在: {items_file} (请通过 items_file 参数指定 config/items.json)")
+        with open(items_file, encoding="utf-8") as f:
             self.items = {i["marker_id"]: i for i in json.load(f)["items"]}
         self.detector = _ArucoCompat(cv2.aruco.DICT_4X4_50)
         self.k = None
@@ -62,8 +94,10 @@ class ItemDetector(Node):
             t = self.tf.lookup_transform("map", msg.header.frame_id, Time.from_msg(msg.header.stamp)).transform
         except TransformException:
             return
-        img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, : msg.width * 3].reshape(msg.height, msg.width, 3)
-        corners, ids, _ = self.detector.detect(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY))
+        gray = image_to_gray(msg)
+        if gray is None:
+            return
+        corners, ids, _ = self.detector.detect(gray)
         if ids is None:
             return
         pos = (t.translation.x, t.translation.y, t.translation.z)
@@ -72,6 +106,7 @@ class ItemDetector(Node):
             it = self.items.get(int(mid))
             pose = it and item_pose([tuple(map(float, p)) for p in c.reshape(4, 2)], self.k, pos, quat, it["top_z"], it["marker_size"])
             if pose:
+                # item_pose 返回 (x, y, yaw_deg); z 用物品中心高度, 与后端 detectedItem / fake_executor / arm_presets 一致
                 self.pub.publish(String(data=json.dumps({"id": it["id"], "x": pose[0], "y": pose[1], "z": it["center_z"], "yaw_deg": pose[2],
                                                          "stamp": msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9})))
 

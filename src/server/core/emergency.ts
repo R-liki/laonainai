@@ -25,6 +25,8 @@ export function triggerEmergencyCall(e: Engine, a: Alert, trigger: EmergencyCall
   e.s.emergencyCalls[call.id] = call;
   a.emergencyCallId = call.id;
   e.fx.push({ t: "emergencyCall", call: structuredClone(call) });
+  // 真实拨号由 store.ts 提交状态后经 EmergencyCallProvider.place() 执行; 这里只发出"需要拨打"的效果。
+  e.fx.push({ t: "emergencyCallPlace", callId: call.id, trigger: call.trigger, channels: [...call.channels] });
   e.event("emergency_call", { callId: call.id, alertId: a.id, elderId: a.elderId, trigger, channels, status: call.status, provider: emergencyCallProvider.name });
   return call;
 }
@@ -52,7 +54,7 @@ export function resolveEmergencyCall(e: Engine, callId: string, action: "cancel"
         a.ackedAt ??= e.now;
         a.ackSource = source;
         e.alertChanged(a, "handled_by_caregiver", { source, via: "emergency_call" });
-        e.fx.push({ t: "notificationStatus", relatedId: a.id, status: "handled" });
+        emitNotificationStatus(e, a);
       }
     } else {
       e.alertChanged(a, "emergency_call_cancelled", { source, callId });
@@ -63,4 +65,31 @@ export function resolveEmergencyCall(e: Engine, callId: string, action: "cancel"
   return { ok: true, message: action === "cancel" ? "已取消呼叫" : "已标记处理完毕", callId, status: call.status, alertId: call.alertId, alertState: a?.state ?? null };
 }
 
-export const describeChannels = (channels: EmergencyCall["channels"]) => (channels.includes("120") ? "通知家属 + 拨打 120" : "通知家属");
+/** 通知/呼叫渠道的用户可见文案。spoken = 机器人播报用(避开会被语音意图解析成"打 120"的说法)。 */
+export const describeChannels = (channels: EmergencyCall["channels"], spoken = false) => {
+  if (channels.includes("120")) return spoken ? "通知家属并拨打急救电话" : "通知家属 + 拨打 120";
+  return "通知家属";
+};
+
+// 发给某条告警的通知记录(id + kind), 随告警对象保存在引擎状态里; 处理告警时据此按 notificationId 更新通知状态。
+type NotifyRef = { id: string; kind: string };
+type TrackedAlert = Alert & { notifyRefs?: NotifyRef[] };
+
+/** 记录一条实际创建的通知(health.ts 在 notify 之后调用)。 */
+export function trackAlertNotification(a: Alert, kind: string, notificationId: string) {
+  const t = a as TrackedAlert;
+  (t.notifyRefs ??= []).push({ id: notificationId, kind });
+}
+
+/**
+ * 通知状态变更效果。携带 notificationId(有记录时) + kind + alertId + relatedId。
+ * 没有记录(升级前产生的旧告警状态)时退化为 relatedId/alertId, 由 store.ts 在当前 run 内按 related_id + status='sent' 更新。
+ */
+export function emitNotificationStatus(e: Engine, a: Alert, status: "handled" = "handled") {
+  const refs = (a as TrackedAlert).notifyRefs ?? [];
+  if (!refs.length) {
+    e.fx.push({ t: "notificationStatus", relatedId: a.id, alertId: a.id, status });
+    return;
+  }
+  for (const ref of refs) e.fx.push({ t: "notificationStatus", relatedId: a.id, alertId: a.id, kind: ref.kind, notificationId: ref.id, status });
+}
