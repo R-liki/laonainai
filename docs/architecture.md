@@ -63,13 +63,13 @@ escalated ─ 家属"停止呼叫"──► 呼叫 cancelled(告警仍待处理)
 ## 仿真场景里的人
 | 老人 | 实现 | 碰撞 / 导航 |
 |---|---|---|
-| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(`/usr/share/gazebo-11/media/models/`；计划复制打包进 `models/elder_actor/`，见下), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
+| A01(客厅, 可动) | Gazebo `<actor>` + 官方骨骼动画 `walk.dae`(world 引用 `model://elder_actor/walk.dae`，运行时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`，见下), 航点轨迹在 `tools/home_layout.py` 的 `ACTORS`, 循环行走 | actor **无碰撞体、雷达看不见**, 不进地图与代价地图; 真值靠 `elder_pose_sim` |
 | A02(卧室, 卧床) | `models/elder_bed`(医护 `ElderLadyPatient` 的只读复制件, 仅视觉) | 碰撞由 world 里的"床盒子"负责(只留碰撞、不显示), 雷达/地图/物理一致 |
 
 `tools/check_home_geometry.py` 会校验老人轨迹不穿墙穿家具、步速 ≤ 0.35 m/s、床模型外接框在房间内。
 
-## 资产来源与打包（计划，尚未在本检出生效）
+## 资产来源与打包
 
-- **`models/elder_actor/`（新增，计划）**：把 Gazebo Classic 11 自带的官方动画 `walk.dae` 从 `/usr/share/gazebo-11/media/models/` **复制**进 `home_care_ws/src/home_care_gazebo/models/elder_actor/`，world 中的 actor 改为引用仓库内副本，不再依赖系统目录（与"医护模型复制出来用"同一原则，来源与许可见 [CREDITS](CREDITS.md)）。当前检出的 `worlds/home.world` 仍引用 `/usr/share/gazebo-11/media/models/walk.dae`。
-- **`models/elder_bed/` 贴图压缩（计划）**：压缩/重编码模型贴图以减小体积，**仅视觉变更**，网格几何与碰撞（world 中的"床盒子"）保持不变、A02 仍只做视觉展示；来源与许可不变。
-- 上述两项连同相机 640×480、Nav2 `inflation_radius` 0.40→0.30、机械臂轨迹节奏属于同一批真值 / 行为参数变更；变更后的实测口径见 [metrics](metrics.md) 顶部「真值变更与复测口径」。
+- **`models/elder_actor/walk.dae`（已生效）**：`worlds/home.world` 与 `tools/home_layout.py` 已引用 `model://elder_actor/walk.dae`。为避免把 Gazebo 自带二进制网格提交进仓库，`walk.dae` 不随仓库分发（已加入 `.gitignore`），由 `start_all.sh` 在启动时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`（同时补齐已存在的 install share `models/elder_actor/`）；来源与许可见 [CREDITS](CREDITS.md)。
+- **`models/elder_bed/` 贴图压缩（已生效）**：`ElderFPatient_color.jpg` 已从 1,561,070 B 压缩至 663,305 B，**仅视觉变更**，网格几何与碰撞（world 中的"床盒子"）保持不变、A02 仍只做视觉展示；来源与许可不变。
+- 相机 640×480、Nav2 `inflation_radius` 0.40→0.30 属于真值 / 行为参数变更（代码与配置已应用，实测数据待复测）；机械臂节拍仅做参数化、默认值与原值一致（ETA 默认值不变）。复测口径见 [metrics](metrics.md) 顶部「真值变更与复测口径」。

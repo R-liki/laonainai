@@ -4,9 +4,9 @@
 
 > **真值变更与复测口径**
 > - `docs/evidence/*` 是历史实测记录, **只读、永不覆盖**; 参数变更后的复测结果另存新文件并带日期后缀(如 `gazebo_acceptance_2027-01-05.txt`), 旧证据保留备查。
-> - 计划中的真值 / 行为参数变更: 相机分辨率 640×480; `walk.dae` 打包进 `models/elder_actor/`(原为 `/usr/share/gazebo-11/media/models/`); Nav2 `inflation_radius` 0.40→0.30; 机械臂轨迹节奏(arm trajectory pacing)。
-> - 变更后, 受影响指标在重测完成前一律标「待 Ubuntu/Gazebo 复测」, 表中旧值作为**变更前实测**保留: 相机帧率、ArUco 识别、导航到达 / 到位误差 / 巡检圈时、取物成功率、actor 动画、机械臂抓取。
-> - 不受上述变更影响的结论(后端引擎测试 115/115、紧急联系场景 9/9、家属端页面 8/8、告警→横幅 27–484 ms、24 h 误拨 0 次等)可继续引用。
+> - 本分支已应用、待 Ubuntu/Gazebo 复测的真值 / 行为参数变更: 相机分辨率 640×480; `walk.dae` 改由 `start_all.sh` 运行时从 `/usr/share/gazebo-11/media/models/` 复制到 `models/elder_actor/`(及 install share 同名目录, 不入库); Nav2 `inflation_radius` 0.40→0.30。机械臂节拍仅参数化, 默认值与原值完全一致(不影响既有轨迹口径, 但同样建议复测确认)。
+> - 变更后, 受影响指标在重测完成前一律标「待 Ubuntu/Gazebo 复测」, 表中旧值作为**变更前实测**保留: 相机帧率、ArUco 识别、导航到达 / 到位误差 / 巡检圈时、取物成功率、actor 动画。
+> - 不受 Gazebo 参数变更影响的结论(后端引擎/接口测试、紧急联系场景 9/9、家属端页面 8/8、24 h 误拨 0 次等)可继续引用; 自动化测试当前实测数为 **vitest 143/143、pytest 15/15**(见文末「2027-01-02 复审加固实测」)。
 
 | 指标(§8) | 验收线 | 后端仿真结果 | Gazebo(真值, 非实机) | 证据 | 变更后口径 |
 |---|---|---|---|---|---|
@@ -23,7 +23,7 @@
 | 隐私 | 无原图,默认只显示编号 | 接口用例通过 | — | `vitest.txt` | 可复用 |
 | 机械臂可达性 | (新增) | 计算:遥控器 / 水杯 / 手帕纸可达 | 可达, 已实际抓取 | `gazebo_acceptance.txt` | 可复用(几何计算) |
 
-M0 基线自动化测试合计 92 项(引擎 83 + HTTP/数据库 8 + 随机压力 1), 另有识别几何 2 项(pytest); M5 后当前为 115 项(见下文)。运行中的指标可查 `GET /api/metrics`,无样本时返回"待测"。
+M0 基线自动化测试合计 92 项(引擎 83 + HTTP/数据库 8 + 随机压力 1), 另有识别几何 2 项(pytest); M5 时(2027-01-01)为 115 项(见下文); 本分支复审后当前实测为 **vitest 143 项 + pytest 15 项**。运行中的指标可查 `GET /api/metrics`,无样本时返回"待测"。
 
 样本量还很小(取物不足 10 次), 写进材料前请用 `gazebo_acceptance.py` 补足轮数。
 
@@ -55,6 +55,27 @@ M0 基线自动化测试合计 92 项(引擎 83 + HTTP/数据库 8 + 随机压�
 | 节点单测 | 通过 | `test_actor_path.py` **6/6**(含"y 被当成朝向"的回归用例) | — | 可复用 |
 
 观察: 带 gzclient 时实时率约 0.66–0.69、相机约 1.1 Hz; 无界面时实时率 0.86–0.95。M4 加 YOLO 前建议把头部相机分辨率从 1280×960 降到 640×480 以腾出 CPU（计划变更之一，改后相机帧率、ArUco 识别须按上口径复测）。
+
+## fix 分支复审加固实测(2027-01-02, Linux x86_64 无 ROS/Gazebo 环境)
+
+本组结果均为本次复审在本地实跑所得(Next.js 16.4.6 生产构建 `next build` + 内嵌 PostgreSQL 17); **未覆盖** ROS 2 / Gazebo 运行时与网页真机渲染, Gazebo 指标仍需在 Ubuntu 机器复测。
+
+| 项目 | 实测结果 | 说明 |
+|---|---|---|
+| 类型检查 / Lint / 生产构建 | `tsc --noEmit` 0 错误; `eslint .` 通过; `next build` 通过 | 修复了 `store.ts` 漏 `ensureSchema` 导入导致的构建失败 |
+| vitest(不设 token 服务, `HOME_CARE_URL` 指向生产服务) | **142 通过 + 1 跳过(HTTP 鉴权块), 共 143** | `engine.test.ts` 124 + `api.test.ts` 18 + `fuzz.test.ts` 1, 真实 HTTP + PostgreSQL |
+| vitest(服务设 `HOME_CARE_API_TOKEN`, `HOME_CARE_URL` 指向生产服务) | **143/143 通过, 0 跳过** | 新增鉴权用例含 cookie 直连 SSE(`/api/events/stream` 200)与坏 cookie 401 |
+| pytest(`home_care_bridge` + `home_care_gazebo` 测试目录) | **15/15 通过** | 含新增 BridgeLoop `start`/`poll`/`cancel` 异常、非 dict 响应退避恢复用例 |
+| Python 桥 ↔ 真实后端端到端 | **通过** | 真实 `BridgeLoop` + `ApiClient`(带 `x-api-key`)对运行中 Next.js + PostgreSQL: 触发服药任务 → 轮询 `robot/action` 取到 `navigate` → 上报 `robot/action-result`(含实测 `pose`) → 后端 `ok:true` 接收并推进任务、更新位姿 |
+| 布局导出 / 户型几何 / shell 语法 | `export_layout.py --check` 通过; `check_home_geometry.py` 全部通过; `bash -n` 通过 | — |
+
+本次复审同步修复并回归的关键缺陷:
+- `src/server/store.ts` 漏导入 `ensureSchema`(`reset` / 初始化路径运行时必抛 `ReferenceError`, `next build` 失败)。
+- `Engine.step()` 每步只调度一次导致任务交接延后一步(恢复 `schedule → progressAction → schedule → tick → schedule` 并复用导航缓存); `tests/engine.test.ts` 两处新增测试自身错误(`hit.firedSchedules` 属性层级错误、`急停恢复` 提前确认告警导致时序不成立)。
+- F13 告警 `values.emergencyCallId` 落库快照不一致, 除已知的升级路径外补齐 `raiseHelp`(呼叫帮助)与取消后再次回答"需要"(重拨)共 3 类 4 条路径; 用补发 `alert` 快照 / 先建呼叫再发快照方式落库, 不新增 `alert_events` 时间线条目与 SSE `alert` 帧。
+- `scripts/start_all.sh`: `.env` 中的 `HOME_CARE_API_TOKEN` 未 `export` 导致 Python 桥接全部 401; `walk.dae` 仅复制到源码目录在 `--symlink-install` 关闭时无法被 install share 的 world 引用。
+- `BridgeLoop`: `start`/`poll`/`cancel` 或非法响应抛异常会直接穿透 ROS timer 回调导致 bridge 节点退出; 现统一收敛到退避重派, `not_found` 也按永久拒绝处理。`Nav2Executor`: Nav2 action server 未就绪时改为挂起到 `poll()` 轮询(上限 30 s 且不超过动作超时), 消除 `start_all.sh` 切 external 与 Nav2 激活之间的启动竞态。
+- 资产与文档口径: `docs/CREDITS.md` / `docs/architecture.md` 把已生效的 `walk.dae` 引用与贴图压缩(`ElderFPatient_color.jpg` 1,561,070 B → 663,305 B)误写为"尚未生效"且自相矛盾, 已改正; `arm_server` / `item_detector` 默认 `items_file` 在非 symlink `colcon build` 裸 `ros2 run` 下路径错误, 已优先走包安装 share 解析。
 
 ## M5 紧急联系流程 + M6 家属端页面(2027-01-01, 本机)
 
